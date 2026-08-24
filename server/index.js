@@ -13,14 +13,18 @@ app.use(express.json({ limit: '5mb' }));
 app.use('/api', healthRouter);
 app.use('/api', authRouter);
 
-// Placeholder ate a Fase 1 (auth) e Fase 2 (video) montarem seus routers.
-app.get('/', (req, res) => res.json({ app: 'ressoa-app', status: 'up' }));
-
-// Handler de erro central
-// eslint-disable-next-line no-unused-vars
-app.use((err, req, res, next) => {
+// Handler de erro central da API (antes do frontend, so para /api/*)
+app.use('/api', (err, req, res, next) => { // eslint-disable-line no-unused-vars
   console.error('[error]', err);
   res.status(err.status || 500).json({ error: err.message || 'Erro interno.' });
+});
+
+// Frontend React (Enlite): dev via webpack-hot-middleware, prod via build estatico.
+// Precisa vir por ULTIMO (tem um catch-all '*' que ignora /api/).
+const setupFrontend = require('./middlewares/frontendMiddleware');
+setupFrontend(app, {
+  outputPath: require('path').resolve(process.cwd(), 'build'),
+  publicPath: '/',
 });
 
 const PORT = Number(process.env.PORT) || 3010;
