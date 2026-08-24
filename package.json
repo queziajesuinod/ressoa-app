@@ -1,0 +1,31 @@
+{
+  "name": "ressoa-app",
+  "version": "0.1.0",
+  "description": "SaaS multi-tenant (schema-per-contrato) para transcrever videos do YouTube, gerar cortes verticais e publicar. Base extraida do Portal IECG.",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "cross-env NODE_ENV=development node server",
+    "start:prod": "cross-env NODE_ENV=production node server",
+    "smoke:tenancy": "node ./server/scripts/smokeTenancy.js",
+    "control:migrate": "sequelize-cli db:migrate",
+    "control:migrate:undo": "sequelize-cli db:migrate:undo",
+    "lint": "eslint server"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "cross-env": "^7.0.3",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.11.5",
+    "pg-hstore": "^2.3.4",
+    "sequelize": "^6.37.3"
+  },
+  "devDependencies": {
+    "sequelize-cli": "^6.6.2"
+  }
+}

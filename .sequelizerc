@@ -1,0 +1,11 @@
+const path = require('path');
+
+// Migrations aqui = APENAS o plano de controle (schema `control`): tenants, users, vinculos.
+// As tabelas por-tenant sao criadas pelo tenantMigrations runner (server/db/tenantMigrations.js),
+// nao pelo sequelize-cli, porque o schema de destino e dinamico por contrato.
+module.exports = {
+  config: path.resolve('server', 'config', 'config.js'),
+  'models-path': path.resolve('server', 'models', 'control'),
+  'migrations-path': path.resolve('server', 'migrations'),
+  'seeders-path': path.resolve('server', 'seeders'),
+};
