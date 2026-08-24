@@ -56,6 +56,10 @@ if (fs.existsSync(tenantDir)) {
       const model = require(path.join(tenantDir, f))(sequelize, Sequelize.DataTypes);
       tenantModelFactories[model.name] = model;
     });
+  // Wire associations nos models base (carregadas pelos clones .schema() por-request)
+  Object.keys(tenantModelFactories).forEach((name) => {
+    if (tenantModelFactories[name].associate) tenantModelFactories[name].associate(tenantModelFactories);
+  });
 }
 
 module.exports = {

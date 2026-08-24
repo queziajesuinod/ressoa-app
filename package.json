@@ -23,6 +23,7 @@
     "start:prod": "cross-env NODE_ENV=production node server",
     "smoke:tenancy": "node ./server/scripts/smokeTenancy.js",
     "smoke:auth": "node ./server/scripts/smokeAuth.js",
+    "smoke:tenant-models": "node ./server/scripts/smokeTenantModels.js",
     "control:migrate": "sequelize-cli db:migrate",
     "control:migrate:undo": "sequelize-cli db:migrate:undo",
     "lint": "npm run lint:js",
