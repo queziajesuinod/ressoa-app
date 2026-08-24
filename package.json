@@ -10,6 +10,7 @@
     "start": "cross-env NODE_ENV=development node server",
     "start:prod": "cross-env NODE_ENV=production node server",
     "smoke:tenancy": "node ./server/scripts/smokeTenancy.js",
+    "smoke:auth": "node ./server/scripts/smokeAuth.js",
     "control:migrate": "sequelize-cli db:migrate",
     "control:migrate:undo": "sequelize-cli db:migrate:undo",
     "lint": "eslint server"
