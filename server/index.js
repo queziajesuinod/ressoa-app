@@ -4,6 +4,10 @@ const cors = require('cors');
 
 const healthRouter = require('./routers/health');
 const authRouter = require('./routers/authRoutes');
+const youtubeChannelRouter = require('./routers/youtubeChannelRoutes');
+const youtubePublicRouter = require('./routers/youtubePublicRoutes');
+const autenticado = require('./middlewares/autenticado');
+const tenantContext = require('./middlewares/tenantContext');
 
 const app = express();
 app.use(cors());
@@ -12,6 +16,10 @@ app.use(express.json({ limit: '5mb' }));
 // Rotas
 app.use('/api', healthRouter);
 app.use('/api', authRouter);
+
+// YouTube: callback publico (sem auth) + canais tenant-scoped (autenticado + contrato)
+app.use('/api/youtube', youtubePublicRouter);
+app.use('/api/youtube/channels', autenticado, tenantContext, youtubeChannelRouter);
 
 // Handler de erro central da API (antes do frontend, so para /api/*)
 app.use('/api', (err, req, res, next) => { // eslint-disable-line no-unused-vars
