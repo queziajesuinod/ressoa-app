@@ -41,12 +41,20 @@ server/
 ## Rodar
 
 ```bash
-cp .env.example .env          # ajuste DB_* para um Postgres próprio (NÃO o do portal)
-npm install
-npm run control:migrate       # cria schema control + tabelas
-npm run smoke:tenancy         # prova o isolamento schema-per-tenant
-npm start                     # sobe a API (GET /api/health)
+cp .env.example .env               # ajuste DB_* para um Postgres próprio (NÃO o do portal)
+
+# IMPORTANTE: --ignore-scripts evita um `prepare: husky install` herdado de
+# algumas dependências (erro de publicação delas). Depois roda o DLL manualmente.
+npm install --ignore-scripts
+npm run build:dll                  # bundle DLL de dev (uma vez)
+
+npm run control:migrate            # cria schema control + tabelas
+npm run smoke:tenancy              # prova o isolamento schema-per-tenant
+npm run smoke:auth                 # prova signup->schema + login
+npm start                          # sobe API (/api/*) + frontend (mesma porta 3010)
 ```
+
+O `server/` serve **tanto a API (`/api/*`) quanto o frontend React** (dev: webpack-hot-middleware; prod: `npm run build` + `npm run start:prod`). Front em `http://localhost:3010`, login em `/login`, cadastro em `/cadastro`.
 
 ## Roadmap
 
