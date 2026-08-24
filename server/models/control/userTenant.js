@@ -16,6 +16,7 @@ module.exports = (sequelize, DataTypes) => {
     {
       tableName: 'user_tenants',
       underscored: true,
+      schema: process.env.CONTROL_SCHEMA || 'control',
       indexes: [{ unique: true, fields: ['user_id', 'tenant_id'] }],
     }
   );

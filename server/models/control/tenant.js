@@ -15,7 +15,7 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: 'provisioning',
       },
     },
-    { tableName: 'tenants', underscored: true }
+    { tableName: 'tenants', underscored: true, schema: process.env.CONTROL_SCHEMA || 'control' }
   );
 
   Tenant.associate = (models) => {

@@ -32,9 +32,9 @@ if (fs.existsSync(controlDir)) {
   fs.readdirSync(controlDir)
     .filter((f) => f.endsWith('.js'))
     .forEach((f) => {
+      // O schema de controle e fixado no proprio define() de cada model
+      // (options.schema), pois Model.schema() em v6 retorna um clone e nao muta.
       const model = require(path.join(controlDir, f))(sequelize, Sequelize.DataTypes);
-      // forca o schema de controle em todo model de controle
-      model.schema(CONTROL_SCHEMA);
       control[model.name] = model;
     });
   Object.keys(control).forEach((name) => {

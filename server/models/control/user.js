@@ -10,7 +10,7 @@ module.exports = (sequelize, DataTypes) => {
       name: { type: DataTypes.STRING, allowNull: true },
       active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     },
-    { tableName: 'users', underscored: true }
+    { tableName: 'users', underscored: true, schema: process.env.CONTROL_SCHEMA || 'control' }
   );
 
   User.associate = (models) => {
