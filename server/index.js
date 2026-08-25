@@ -6,6 +6,8 @@ const healthRouter = require('./routers/health');
 const authRouter = require('./routers/authRoutes');
 const youtubeChannelRouter = require('./routers/youtubeChannelRoutes');
 const youtubeVideoRouter = require('./routers/youtubeVideoRoutes');
+const videoTranscriptRouter = require('./routers/videoTranscriptRoutes');
+const youtubeHelperRouter = require('./routers/youtubeHelperRoutes');
 const youtubePublicRouter = require('./routers/youtubePublicRoutes');
 const autenticado = require('./middlewares/autenticado');
 const tenantContext = require('./middlewares/tenantContext');
@@ -18,10 +20,13 @@ app.use(express.json({ limit: '5mb' }));
 app.use('/api', healthRouter);
 app.use('/api', authRouter);
 
-// YouTube: callback publico (sem auth) + canais/videos tenant-scoped (autenticado + contrato)
+// YouTube: callback publico (sem auth) + canais/videos/transcricoes tenant-scoped
 app.use('/api/youtube', youtubePublicRouter);
+// Helper (daemon): auth propria por token->contrato (sem JWT)
+app.use('/api/helper/youtube', youtubeHelperRouter);
 app.use('/api/youtube/channels', autenticado, tenantContext, youtubeChannelRouter);
 app.use('/api/youtube', autenticado, tenantContext, youtubeVideoRouter);
+app.use('/api/youtube', autenticado, tenantContext, videoTranscriptRouter);
 
 // Handler de erro central da API (antes do frontend, so para /api/*)
 app.use('/api', (err, req, res, next) => { // eslint-disable-line no-unused-vars
