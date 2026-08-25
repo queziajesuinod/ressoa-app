@@ -8,6 +8,9 @@ import Login from '../Pages/Users/Login';
 import Signup from '../Pages/Users/Signup';
 import WelcomePage from '../Pages/Welcome/WelcomePage';
 import BlankPage from '../Pages/BlankPage';
+import Canais from '../Pages/Canais';
+import Videos from '../Pages/Videos';
+import Transcricoes from '../Pages/Transcricoes';
 import ProtectedRoute from '../../routes/ProtectedRoute';
 import { isStoredTokenValid, handleUnauthorized } from '../../utils/authSession';
 
@@ -52,9 +55,10 @@ function Application({ history }) {
         <Dashboard history={history} changeMode={changeMode}>
           <Switch>
             <ProtectedRoute exact path="/app" component={WelcomePage} isAuthenticated={isAuthenticated} />
-            {/* Placeholders — telas reais chegam na Fase 2 (modulo de video) */}
-            <ProtectedRoute exact path="/app/canais" component={BlankPage} isAuthenticated={isAuthenticated} />
-            <ProtectedRoute exact path="/app/videos" component={BlankPage} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/canais" component={Canais} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/canais/:channelId/videos" component={Videos} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/videos" component={Transcricoes} isAuthenticated={isAuthenticated} />
+            {/* Cortes/Shorts chegam na fase de clipes */}
             <ProtectedRoute exact path="/app/cortes" component={BlankPage} isAuthenticated={isAuthenticated} />
             <ProtectedRoute exact path="/app/configuracoes" component={BlankPage} isAuthenticated={isAuthenticated} />
           </Switch>

@@ -10,7 +10,8 @@ const resolveApiUrl = () => {
 };
 
 const API_URL = resolveApiUrl();
-const BASE = `${API_URL}/api/admin/youtube`;
+// Backend ressoa: canais/videos/transcricoes vivem sob /api/youtube (tenant-scoped).
+const BASE = `${API_URL}/api/youtube`;
 
 const authHeaders = () => {
   const token = localStorage.getItem('token');
@@ -87,7 +88,7 @@ export const toggleVideoIgnored = async (id, ignored) => {
 };
 
 export const syncChannelVideos = async (channelId, maxPages = 5) => {
-  const res = await fetch(`${BASE}/channels/${channelId}/videos/sync`, {
+  const res = await fetch(`${BASE}/channels/${channelId}/sync`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({ maxPages }),
@@ -123,7 +124,7 @@ export const deleteVideoMedia = async (videoId) => {
 };
 
 export const queueVideoForHelper = async (videoId) => {
-  const res = await fetch(`${BASE}/videos/${videoId}/transcript/queue`, {
+  const res = await fetch(`${BASE}/videos/${videoId}/transcript/enqueue`, {
     method: 'POST',
     headers: jsonHeaders(),
   });
@@ -210,7 +211,7 @@ export const cancelTranscript = async (id) => {
 };
 
 export const regenerateSummary = async (id) => {
-  const res = await fetch(`${BASE}/transcripts/${id}/summarize`, {
+  const res = await fetch(`${BASE}/transcripts/${id}/regenerate-summary`, {
     method: 'POST',
     headers: jsonHeaders(),
   });
@@ -322,12 +323,12 @@ export const downloadClipFile = async (clipId, filename = 'recorte.mp4') => {
 };
 
 export const fetchWorkerStatus = async () => {
-  const res = await fetch(`${BASE}/worker/status`, { headers: jsonHeaders() });
+  const res = await fetch(`${BASE}/transcripts/worker/status`, { headers: jsonHeaders() });
   return parseOrThrow(res, 'Falha ao consultar worker');
 };
 
 export const runWorkerOnce = async () => {
-  const res = await fetch(`${BASE}/worker/run-once`, {
+  const res = await fetch(`${BASE}/transcripts/worker/run`, {
     method: 'POST',
     headers: jsonHeaders(),
   });
