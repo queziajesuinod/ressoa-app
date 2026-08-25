@@ -25,6 +25,10 @@ const upload = multer({
   },
 });
 
+// --- Worker de transcricao (antes de /:id para nao cair no param) ---
+router.get('/transcripts/worker/status', controller.statusWorker);
+router.post('/transcripts/worker/run', controller.rodarWorkerAgora);
+
 // --- Transcricoes (rotas mais especificas antes de /:id) ---
 router.get('/transcripts', controller.listar);
 router.get('/transcripts/speakers', controller.listarSpeakers);

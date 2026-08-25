@@ -163,6 +163,31 @@ async function prepareOnDemandTranscription(models, youtubeVideoId) {
   return { video, transcript, mediaPath };
 }
 
+// Processa um transcript 'pending' (caminho do WORKER): valida a midia em disco,
+// marca 'processing' e roda o Whisper. Retorna o transcript finalizado (done/failed).
+async function processPendingTranscript(models, transcriptId) {
+  const transcript = await models.VideoTranscript.findByPk(transcriptId, {
+    include: [{ model: models.YoutubeVideo, as: 'video' }],
+  });
+  if (!transcript) throw new Error('Transcricao nao encontrada');
+  if (transcript.status === 'processing') return transcript; // ja em andamento
+
+  const video = transcript.video || await models.YoutubeVideo.findByPk(transcript.youtubeVideoId);
+  if (!video) throw new Error('Video nao encontrado');
+  if (video.ignored) throw new Error('Video ignorado');
+
+  const { mediaPath } = resolveMediaForTranscription(video);
+  if (!mediaPath) throw new Error('Sem audio nem video no volume para transcrever');
+
+  transcript.status = 'processing';
+  transcript.errorMessage = null;
+  transcript.progressPercent = 0;
+  transcript.progressStage = 'whisper';
+  await transcript.save();
+
+  return runTranscriptionJob(models, video, transcript, mediaPath);
+}
+
 async function regenerateSummary(models, transcriptId) {
   const transcript = await models.VideoTranscript.findByPk(transcriptId, {
     include: [{ model: models.YoutubeVideo, as: 'video' }],
@@ -232,6 +257,7 @@ module.exports = {
   markTranscriptPending,
   runTranscriptionJob,
   prepareOnDemandTranscription,
+  processPendingTranscript,
   regenerateSummary,
   cancelTranscript,
   reactivateFailedTranscriptByVideoId,

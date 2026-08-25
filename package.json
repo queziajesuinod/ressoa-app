@@ -27,6 +27,7 @@
     "smoke:channel-sync": "node ./server/scripts/smokeChannelSync.js",
     "smoke:videos": "node ./server/scripts/smokeVideos.js",
     "smoke:transcription": "node ./server/scripts/smokeTranscription.js",
+    "smoke:transcription-worker": "node ./server/scripts/smokeTranscriptionWorker.js",
     "control:migrate": "sequelize-cli db:migrate",
     "control:migrate:undo": "sequelize-cli db:migrate:undo",
     "lint": "npm run lint:js",

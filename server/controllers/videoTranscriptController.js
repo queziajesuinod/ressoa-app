@@ -3,6 +3,7 @@ const path = require('path');
 const { Op, fn, col } = require('sequelize');
 const audioStorage = require('../services/audioStorageService');
 const transcriptionService = require('../services/transcriptionService');
+const videoTranscriptWorker = require('../services/videoTranscriptWorker');
 const { slugify } = require('../utils/slugify');
 
 // Rotas AUTENTICADAS de transcricao (autenticado + tenantContext -> req.models).
@@ -338,9 +339,31 @@ async function regerarResumo(req, res) {
   }
 }
 
+// Status do worker cross-tenant (config + se esta rodando + janela horaria).
+async function statusWorker(req, res) {
+  try {
+    return res.status(200).json(videoTranscriptWorker.getStatus());
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+}
+
+// Dispara o worker agora para ESTE contrato (processa 1 pendente com audio em disco).
+async function rodarWorkerAgora(req, res) {
+  try {
+    const limit = Math.min(Number(req.body && req.body.limit) || 1, 10);
+    const result = await videoTranscriptWorker.runOnceForTenant(req.models, { limit });
+    return res.status(200).json(result);
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+}
+
 module.exports = {
   listar,
   listarSpeakers,
+  statusWorker,
+  rodarWorkerAgora,
   buscarPorId,
   buscarProgresso,
   buscarProgressoBatch,

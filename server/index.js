@@ -44,7 +44,11 @@ setupFrontend(app, {
 
 const PORT = Number(process.env.PORT) || 3010;
 if (require.main === module) {
-  app.listen(PORT, () => console.info(`[ressoa-app] ouvindo em http://localhost:${PORT}`));
+  app.listen(PORT, () => {
+    console.info(`[ressoa-app] ouvindo em http://localhost:${PORT}`);
+    // Worker de transcricao cross-tenant (gated por TRANSCRIPT_WORKER_ENABLED).
+    require('./scheduler').startScheduler();
+  });
 }
 
 module.exports = app;
