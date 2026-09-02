@@ -2,6 +2,9 @@ const { control } = require('../db');
 const { tenantModels } = require('../db/tenancy');
 const youtubeOAuth = require('../services/youtubeOAuthService');
 const channelSync = require('../services/channelSyncService');
+const audioStorage = require('../services/audioStorageService');
+const videoStorage = require('../services/videoStorageService');
+const clipStorage = require('../services/clipStorageService');
 
 // ---- Rotas AUTENTICADAS (autenticado + tenantContext -> req.models) ----
 
@@ -43,6 +46,31 @@ async function remover(req, res) {
   try {
     const channel = await req.models.YoutubeChannel.findByPk(req.params.id);
     if (!channel) return res.status(404).json({ message: 'Canal nao encontrado' });
+
+    // A FK é CASCADE (canal → vídeos → recortes): as LINHAS somem no destroy, mas os ARQUIVOS
+    // em disco ficariam órfãos. Apaga mídia dos vídeos (áudio/vídeo) + arquivos dos recortes.
+    const videos = await req.models.YoutubeVideo.findAll({
+      where: { youtubeChannelId: channel.id },
+      attributes: ['id', 'videoPath', 'audioPath'],
+    });
+    for (const video of videos) {
+      // eslint-disable-next-line no-await-in-loop
+      const clips = await req.models.VideoClip.findAll({
+        where: { youtubeVideoId: video.id },
+        attributes: ['id', 'filePath'],
+      });
+      for (const clip of clips) {
+        // eslint-disable-next-line no-await-in-loop
+        await clipStorage.removeAllForClip(req.tenantSchema, clip.id).catch(() => {});
+        // eslint-disable-next-line no-await-in-loop
+        await clipStorage.removeClipFile(clip.filePath).catch(() => {});
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await audioStorage.removeAudio(video.audioPath).catch(() => {});
+      // eslint-disable-next-line no-await-in-loop
+      await videoStorage.removeVideo(video.videoPath).catch(() => {});
+    }
+
     await channel.destroy();
     return res.status(204).send();
   } catch (err) {

@@ -15,18 +15,19 @@ const darkPalette = {
       },
     },
   },
+  // Marca Ressoa (dark) — índigo baseado em #111184, um tom mais claro p/ contraste no escuro.
   blueCyanTheme: {
     palette: {
       primary: {
-        light: '#E0F7FA',
-        main: '#00BCD4',
-        dark: '#00838F',
+        light: '#B7B7F0',
+        main: '#5C5CD6',
+        dark: '#2A2AAE',
         contrastText: '#fff',
       },
       secondary: {
-        light: '#E1F5FE',
-        main: '#039BE5',
-        dark: '#01579B',
+        light: '#D9C6FB',
+        main: '#9B5BF0',
+        dark: '#6C34D6',
         contrastText: '#fff',
       },
     },

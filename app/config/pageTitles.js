@@ -7,7 +7,18 @@
 
 const pageTitles = {
   // Raiz do app
-  app: 'Portal IECG',
+  app: 'Ressoa',
+
+  // Ressoa — vídeos / recortes / cortes
+  'app/canais': 'Canais',
+  'app/canais/<id>/videos': 'Vídeos do canal',
+  'app/videos': 'Biblioteca',
+  'app/transcricoes/<id>': 'Transcrição',
+  'app/videos/<id>/analise': 'Análise do vídeo',
+  'app/videos/<id>/recortes': 'Recortes do vídeo',
+  'app/recortes/<id>/editor': 'Editor do recorte',
+  'app/cortes': 'Cortes',
+  'app/configuracoes': 'Configurações',
 
   // MIA
   'app/mia': 'Listagem Ministério MIA',
@@ -64,6 +75,13 @@ const pageTitles = {
   novo: 'Novo Usuário',
   profile: 'Meu Perfil',
   'listas-presenca': 'Listas de Presença',
+  // Ressoa (fallback por segmento)
+  canais: 'Canais',
+  videos: 'Vídeos',
+  recortes: 'Recortes',
+  editor: 'Editor',
+  cortes: 'Cortes',
+  configuracoes: 'Configurações',
 };
 
 /**

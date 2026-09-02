@@ -1,12 +1,15 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const compression = require('compression');
 
 const healthRouter = require('./routers/health');
 const authRouter = require('./routers/authRoutes');
 const youtubeChannelRouter = require('./routers/youtubeChannelRoutes');
 const youtubeVideoRouter = require('./routers/youtubeVideoRoutes');
 const videoTranscriptRouter = require('./routers/videoTranscriptRoutes');
+const videoClipRouter = require('./routers/videoClipRoutes');
+const videoAnalysisRouter = require('./routers/videoAnalysisRoutes');
 const youtubeHelperRouter = require('./routers/youtubeHelperRoutes');
 const youtubePublicRouter = require('./routers/youtubePublicRoutes');
 const autenticado = require('./middlewares/autenticado');
@@ -14,6 +17,9 @@ const tenantContext = require('./middlewares/tenantContext');
 
 const app = express();
 app.use(cors());
+// gzip nas respostas: JSON de transcrição/listas é texto e comprime muito (menos latência
+// de download). Streams de vídeo/áudio (Content-Range) o próprio compression já ignora.
+app.use(compression());
 app.use(express.json({ limit: '5mb' }));
 
 // Rotas
@@ -27,6 +33,8 @@ app.use('/api/helper/youtube', youtubeHelperRouter);
 app.use('/api/youtube/channels', autenticado, tenantContext, youtubeChannelRouter);
 app.use('/api/youtube', autenticado, tenantContext, youtubeVideoRouter);
 app.use('/api/youtube', autenticado, tenantContext, videoTranscriptRouter);
+app.use('/api/youtube', autenticado, tenantContext, videoClipRouter);
+app.use('/api/youtube', autenticado, tenantContext, videoAnalysisRouter);
 
 // Handler de erro central da API (antes do frontend, so para /api/*)
 app.use('/api', (err, req, res, next) => { // eslint-disable-line no-unused-vars
@@ -44,8 +52,14 @@ setupFrontend(app, {
 
 const PORT = Number(process.env.PORT) || 3010;
 if (require.main === module) {
-  app.listen(PORT, () => {
+  app.listen(PORT, async () => {
     console.info(`[ressoa-app] ouvindo em http://localhost:${PORT}`);
+    // Aplica migrations pendentes nos contratos ja existentes (colunas/tabelas novas).
+    try {
+      await require('./db/tenancy').runMigrationsForExistingTenants();
+    } catch (err) {
+      console.error('[ressoa-app] erro ao migrar contratos existentes:', err.message);
+    }
     // Worker de transcricao cross-tenant (gated por TRANSCRIPT_WORKER_ENABLED).
     require('./scheduler').startScheduler();
   });

@@ -151,6 +151,131 @@ const TENANT_MIGRATIONS = [
       });
     },
   },
+  {
+    // Configuracoes de video POR-CONTRATO (linha unica/singleton). Guarda o padrao
+    // de "como analisar o conteudo" (Fase 8) — substitui o antigo prompt fixo gospel.
+    name: '0005-create-video-settings',
+    up: async (qi, DataTypes, schema) => {
+      await qi.createTable({ tableName: 'video_settings', schema }, {
+        id: uuidPk(DataTypes),
+        // Instrucoes padrao de analise/resumo (dominio, publico, tom). null = usa o default do codigo.
+        analysisInstructions: { type: DataTypes.TEXT, allowNull: true },
+        ...timestamps(DataTypes),
+      });
+    },
+  },
+  {
+    // Override por-video das instrucoes de analise (Fase 8). Tem prioridade sobre o
+    // padrao do contrato para aquele video pontual.
+    name: '0006-add-analysis-instructions-override-to-videos',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'youtube_videos', schema },
+        'analysisInstructionsOverride',
+        { type: DataTypes.TEXT, allowNull: true }
+      );
+    },
+  },
+  {
+    // Timestamps por PALAVRA do Whisper: [{ word, start, end }] (segundos absolutos).
+    // Base para legendas sincronizadas com a fala (portado do portal-iecg).
+    name: '0007-add-words-to-video-transcripts',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'video_transcripts', schema },
+        'words',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+    },
+  },
+  {
+    // Análise de conteúdo (Fase 13/14): CAPÍTULOS temáticos e GANCHOS pontuados,
+    // gerados por IA a partir dos segmentos. 1:1 com a transcrição (como segments/words).
+    //   chapters: [{ index, title, theme, startSeconds, endSeconds, summary }]
+    //   hooks:    [{ startSeconds, endSeconds, quote, score, type, reason }]
+    // insightsGeneratedAt: quando a análise rodou (null = ainda não gerada).
+    name: '0008-add-insights-to-video-transcripts',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'video_transcripts', schema },
+        'chapters',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+      await qi.addColumn(
+        { tableName: 'video_transcripts', schema },
+        'hooks',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+      await qi.addColumn(
+        { tableName: 'video_transcripts', schema },
+        'insightsGeneratedAt',
+        { type: DataTypes.DATE, allowNull: true }
+      );
+    },
+  },
+  {
+    // Ranking de emoções (Fase 18): momentos de maior carga emocional para segmentar
+    // o vídeo por emoção/contexto. [{ emotion, intensity, theme, startSeconds, endSeconds, quote }].
+    name: '0008b-add-emotions-to-video-transcripts',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'video_transcripts', schema },
+        'emotions',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+    },
+  },
+  {
+    // Capa do recorte (Fase 17): imagem 9:16 (frame do próprio corte ou upload) usada
+    // como capa/thumbnail do Reels. `coverPath` = caminho em disco (clipStorage).
+    name: '0009-add-cover-to-video-clips',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'video_clips', schema },
+        'coverPath',
+        { type: DataTypes.STRING(1024), allowNull: true }
+      );
+      await qi.addColumn(
+        { tableName: 'video_clips', schema },
+        'coverUpdatedAt',
+        { type: DataTypes.DATE, allowNull: true }
+      );
+    },
+  },
+  {
+    // Timeline de legenda / edição dinâmica (Fase 19): estilo/animação da legenda VARIANDO
+    // por trecho (para dar emoção). { tracks: [{ start, end, animation, wordScale, color, label }] }
+    // (tempos ABSOLUTOS do vídeo). Gerado por IA (diretor) e/ou editado trecho a trecho.
+    name: '0010-add-caption-plan-to-video-clips',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'video_clips', schema },
+        'captionPlan',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+    },
+  },
+  {
+    // Índices de performance: as listas/consultas filtram muito por FK e status, mas as
+    // tabelas por-tenant não tinham índice nenhum (scan sequencial). CREATE INDEX IF NOT EXISTS
+    // é idempotente; cada índice nasce no schema do contrato.
+    name: '0011-add-perf-indexes',
+    up: async (qi, DataTypes, schema) => {
+      const indexes = [
+        ['video_transcripts', 'youtubeVideoId', 'vt_video'],
+        ['video_transcripts', 'status', 'vt_status'],
+        ['video_clips', 'youtubeVideoId', 'vc_video'],
+        ['video_clips', 'status', 'vc_status'],
+        ['youtube_videos', 'youtubeChannelId', 'yv_channel'],
+        ['youtube_videos', 'publishedAt', 'yv_published'],
+      ];
+      for (const [table, column, tag] of indexes) {
+        await sequelize.query(
+          `CREATE INDEX IF NOT EXISTS "idx_${tag}" ON "${schema}"."${table}" ("${column}")`
+        );
+      }
+    },
+  },
 ];
 
 const META_TABLE = 'tenant_migrations_meta';

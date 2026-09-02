@@ -7,7 +7,8 @@ import MenuItem from '@mui/material/MenuItem';
 import Avatar from '@mui/material/Avatar';
 import brand from 'dan-api/dummy/brand';
 import dummy from 'dan-api/dummy/dummyContents';
-import logo from 'dan-images/logo.png';
+import iconeImg from 'dan-images/icone.png';
+import wordmarkImg from 'dan-images/logo_ressoa.png';
 import MainMenu from './MainMenu';
 import useStyles from './sidebar-jss';
 
@@ -19,7 +20,6 @@ function SidebarContent(props) {
     const scroll = event.target.scrollTop;
     setTransform(scroll);
   };
-
 
   useEffect(() => {
     const mainContent = document.getElementById('sidebar');
@@ -61,8 +61,8 @@ function SidebarContent(props) {
     <div className={cx(classes.drawerInner, !drawerPaper ? classes.drawerPaperClose : '')}>
       <div className={classes.drawerHeader}>
         <NavLink to="/app" className={cx(classes.brand, classes.brandBar, turnDarker && classes.darker)}>
-          <img src={logo} alt={brand.name} />
-          {brand.name}
+          <img src={iconeImg} alt={brand.name} style={{ width: 'auto', height: 30, marginRight: 8 }} />
+          <img src={wordmarkImg} alt={brand.name} style={{ width: 'auto', height: 20, marginRight: 0 }} />
         </NavLink>
         {isLogin && (
           <div
@@ -72,7 +72,7 @@ function SidebarContent(props) {
             <Avatar
               alt={dummy.user.name}
               src={dummy.user.avatar}
-              
+
               className={cx(classes.avatar, classes.bigAvatar)}
             />
             <div>

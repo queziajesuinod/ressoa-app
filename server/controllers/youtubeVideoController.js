@@ -1,6 +1,9 @@
 const fs = require('fs');
 const { Op } = require('sequelize');
 const { sequelize } = require('../db');
+const audioStorage = require('../services/audioStorageService');
+const videoStorage = require('../services/videoStorageService');
+const clipStorage = require('../services/clipStorageService');
 
 // ---- Rotas AUTENTICADAS (autenticado + tenantContext -> req.models) ----
 // Portado do portal-iecg (single-tenant) para o modelo MULTI-TENANT do ressoa:
@@ -104,6 +107,23 @@ async function removerVideo(req, res) {
     if (video.transcript && video.transcript.status === 'processing') {
       return res.status(400).json({ message: 'Nao e possivel excluir video com transcricao em processamento' });
     }
+
+    // Apaga os ARQUIVOS dos recortes deste vídeo (render/prévia/capa). A FK é CASCADE, então
+    // as LINHAS somem no video.destroy(), mas os arquivos em disco ficariam órfãos.
+    const clips = await req.models.VideoClip.findAll({
+      where: { youtubeVideoId: video.id },
+      attributes: ['id', 'filePath'],
+    });
+    for (const clip of clips) {
+      // eslint-disable-next-line no-await-in-loop
+      await clipStorage.removeAllForClip(req.tenantSchema, clip.id).catch(() => {});
+      // eslint-disable-next-line no-await-in-loop
+      await clipStorage.removeClipFile(clip.filePath).catch(() => {});
+    }
+
+    // Limpa a midia em disco (audio extraido + video de upload) antes de remover o row.
+    await audioStorage.removeAudio(video.audioPath).catch(() => {});
+    await videoStorage.removeVideo(video.videoPath).catch(() => {});
 
     await video.destroy();
     return res.status(204).send();

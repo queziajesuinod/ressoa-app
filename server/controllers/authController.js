@@ -21,6 +21,19 @@ async function login(req, res, next) {
   }
 }
 
+// "Esqueci a senha": sempre 200 com mensagem generica (nao revela se o e-mail
+// existe). Erros internos tambem retornam a mensagem generica.
+async function forgotPassword(req, res) {
+  const generico = { message: 'Se o e-mail estiver cadastrado, enviaremos uma nova senha em instantes.' };
+  try {
+    const result = await authService.forgotPassword((req.body || {}).email);
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[auth] forgot-password:', err.message);
+    return res.status(200).json(generico);
+  }
+}
+
 // Perfil do usuario logado + contratos que ele acessa. Prova o fluxo autenticado.
 async function me(req, res, next) {
   try {
@@ -42,4 +55,4 @@ async function me(req, res, next) {
   }
 }
 
-module.exports = { signup, login, me };
+module.exports = { signup, login, forgotPassword, me };

@@ -1,7 +1,9 @@
+const { Op } = require('sequelize');
 const jwt = require('jsonwebtoken');
 const { control } = require('../db');
-const { hashPassword, verifyPassword } = require('./passwordService');
+const { hashPassword, verifyPassword, generateTemporaryPassword } = require('./passwordService');
 const { provisionTenant, deprovisionTenant } = require('./tenantProvisioningService');
+const userAccountEmail = require('./userAccountEmailService');
 
 function issueToken({ user, tenant, role }) {
   const payload = {
@@ -67,6 +69,30 @@ async function login({ email, password }) {
   };
 }
 
+// "Esqueci a senha" self-service: gera uma senha temporaria, grava o hash e envia
+// por e-mail (mesmo esquema do portal). Resposta SEMPRE generica: nao revela se o
+// e-mail existe (evita enumeracao). O envio nunca bloqueia/derruba a resposta.
+async function forgotPassword(emailRaw) {
+  const generico = { message: 'Se o e-mail estiver cadastrado, enviaremos uma nova senha em instantes.' };
+  const email = String(emailRaw || '').trim().toLowerCase();
+  if (!email) return generico;
+
+  const user = await control.User.findOne({ where: { email: { [Op.iLike]: email } } });
+  if (!user || !user.email) return generico;
+
+  const novaSenha = generateTemporaryPassword();
+  const passwordHash = await hashPassword(novaSenha);
+  await user.update({ passwordHash });
+
+  const envio = await userAccountEmail.sendPasswordResetEmail({ name: user.name, email: user.email }, novaSenha);
+  if (envio && envio.sent) {
+    console.log(`[forgotPassword] nova senha enviada para ${user.email} — messageId=${envio.messageId}`);
+  } else {
+    console.error(`[forgotPassword] senha redefinida para ${user.email} mas o e-mail NAO foi enviado — motivo=${envio && envio.reason}`);
+  }
+  return generico;
+}
+
 function publicUser(user) {
   return { id: user.id, email: user.email, name: user.name };
 }
@@ -74,4 +100,6 @@ function publicTenant(tenant) {
   return { id: tenant.id, slug: tenant.slug, name: tenant.name, status: tenant.status };
 }
 
-module.exports = { signup, login, issueToken, publicUser, publicTenant };
+module.exports = {
+  signup, login, forgotPassword, issueToken, publicUser, publicTenant,
+};

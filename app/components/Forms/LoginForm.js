@@ -18,6 +18,7 @@ import Paper from '@mui/material/Paper';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import brand from 'dan-api/dummy/brand';
 import logo from 'dan-images/logo.png';
+import { apiBase } from '../../utils/authSession';
 import { TextFieldRedux } from './ReduxFormMUI';
 import useStyles from './user-jss';
 
@@ -42,8 +43,6 @@ function LoginForm(props) {
   const [recoverEmail, setRecoverEmail] = useState('');
   const [recoverMsg, setRecoverMsg] = useState('');
   const [recoverLoading, setRecoverLoading] = useState(false);
-  const API_URL = (process.env.REACT_APP_API_URL && process.env.REACT_APP_API_URL.replace(/\/$/, ''))
-    || 'https://portal.iecg.com.br';
 
   const handleClickShowPassword = () => {
     setShowPassword(show => !show);
@@ -64,7 +63,7 @@ function LoginForm(props) {
     // Mensagem genérica sempre (não revela se o e-mail existe)
     const genericMsg = 'Se o e-mail estiver cadastrado, enviaremos uma nova senha em instantes.';
     try {
-      const resp = await fetch(`${API_URL}/auth/forgot-password`, {
+      const resp = await fetch(`${apiBase()}/auth/forgot-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: emailVal }),
@@ -96,8 +95,7 @@ function LoginForm(props) {
     <Fragment>
       {!mdUp && (
         <NavLink to="/" className={cx(classes.brand, classes.outer)}>
-          <img src={logo} alt={brand.name} />
-          {brand.name}
+          <img src={logo} alt={brand.name} style={{ width: 'auto', height: 44 }} />
         </NavLink>
       )}
       <Paper className={cx(classes.paperWrap, deco && classes.petal)}>
@@ -113,7 +111,7 @@ function LoginForm(props) {
           Sign In
         </Typography>
         <Typography variant="caption" className={classes.subtitle} gutterBottom align="center">
-         Painel de controle IECG
+          Ressoa App
         </Typography>
         <section className={classes.formWrap}>
           {error && (

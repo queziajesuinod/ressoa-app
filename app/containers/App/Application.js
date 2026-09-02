@@ -7,10 +7,15 @@ import { ThemeContext } from './ThemeWrapper';
 import Login from '../Pages/Users/Login';
 import Signup from '../Pages/Users/Signup';
 import WelcomePage from '../Pages/Welcome/WelcomePage';
-import BlankPage from '../Pages/BlankPage';
+import Configuracoes from '../Pages/Configuracoes';
 import Canais from '../Pages/Canais';
 import Videos from '../Pages/Videos';
+import ClipEditor from '../Pages/Videos/ClipEditor';
+import ClipsPage from '../Pages/Videos/ClipsPage';
+import AnalysisPage from '../Pages/Videos/AnalysisPage';
+import Cortes from '../Pages/Cortes';
 import Transcricoes from '../Pages/Transcricoes';
+import TranscriptDetail from '../Pages/Transcricoes/TranscriptDetail';
 import ProtectedRoute from '../../routes/ProtectedRoute';
 import { isStoredTokenValid, handleUnauthorized } from '../../utils/authSession';
 
@@ -57,10 +62,13 @@ function Application({ history }) {
             <ProtectedRoute exact path="/app" component={WelcomePage} isAuthenticated={isAuthenticated} />
             <ProtectedRoute exact path="/app/canais" component={Canais} isAuthenticated={isAuthenticated} />
             <ProtectedRoute exact path="/app/canais/:channelId/videos" component={Videos} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/videos/:videoId/analise" component={AnalysisPage} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/videos/:videoId/recortes" component={ClipsPage} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/recortes/:clipId/editor" component={ClipEditor} isAuthenticated={isAuthenticated} />
             <ProtectedRoute exact path="/app/videos" component={Transcricoes} isAuthenticated={isAuthenticated} />
-            {/* Cortes/Shorts chegam na fase de clipes */}
-            <ProtectedRoute exact path="/app/cortes" component={BlankPage} isAuthenticated={isAuthenticated} />
-            <ProtectedRoute exact path="/app/configuracoes" component={BlankPage} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/transcricoes/:id" component={TranscriptDetail} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/cortes" component={Cortes} isAuthenticated={isAuthenticated} />
+            <ProtectedRoute exact path="/app/configuracoes" component={Configuracoes} isAuthenticated={isAuthenticated} />
           </Switch>
         </Dashboard>
       </Route>

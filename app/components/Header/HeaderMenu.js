@@ -6,7 +6,8 @@ import Toolbar from '@mui/material/Toolbar';
 import SearchIcon from '@mui/icons-material/Search';
 import Tooltip from '@mui/material/Tooltip';
 import IconButton from '@mui/material/IconButton';
-import logo from 'dan-images/logo.png';
+import logo from 'dan-images/icone.png';
+import wordmarkImg from 'dan-images/logo_ressoa.png';
 import brand from 'dan-api/dummy/brand';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import SwipeableDrawer from '@mui/material/SwipeableDrawer';
@@ -156,8 +157,8 @@ function HeaderMenu(props) {
               </div>
             </div>
             <NavLink to={logoLink} className={classes.brand}>
-              <img src={logo} alt={brand.name} />
-              {brand.name}
+              <img src={logo} alt={brand.name} style={{ width: 'auto', height: 28, marginRight: 8 }} />
+              <img src={wordmarkImg} alt={brand.name} style={{ width: 'auto', height: 18, marginRight: 0 }} />
             </NavLink>
           </Fragment>
         )}

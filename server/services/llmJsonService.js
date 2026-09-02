@@ -1,0 +1,171 @@
+const axios = require('axios');
+const Anthropic = require('@anthropic-ai/sdk');
+
+// Motor GENERICO "prompt -> JSON estruturado" com cadeia de provedores (Groq/Gemini/
+// Grok gratuitos primeiro, Claude pago por ultimo). Reaproveitado por qualquer feature
+// que precise de saida JSON de LLM (ex.: sugestao de recortes - Fase 9). O videoSummary
+// mantem sua propria copia por ter tool-use especifico; aqui a saida e sempre JSON.
+//
+// Config: LLM_JSON_PROVIDERS (default cai em VIDEO_SUMMARY_PROVIDERS, depois "groq,gemini,claude").
+
+const KNOWN_PROVIDERS = ['groq', 'grok', 'gemini', 'claude'];
+
+const DEFAULT_MODELS = {
+  claude: process.env.LLM_JSON_CLAUDE_MODEL || process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
+  gemini: process.env.LLM_JSON_GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  groq: process.env.LLM_JSON_GROQ_MODEL || process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+  grok: process.env.LLM_JSON_GROK_MODEL || process.env.GROK_MODEL || 'grok-2-latest',
+};
+
+const PROVIDER_KEY_ENV = {
+  claude: () => process.env.ANTHROPIC_API_KEY,
+  gemini: () => process.env.GEMINI_API_KEY,
+  groq: () => process.env.GROQ_API_KEY,
+  grok: () => process.env.GROK_API_KEY || process.env.XAI_API_KEY,
+};
+
+function getProviderChain() {
+  const raw = process.env.LLM_JSON_PROVIDERS || process.env.VIDEO_SUMMARY_PROVIDERS || 'groq,gemini,claude';
+  return raw.split(',').map((p) => p.trim().toLowerCase()).filter((p) => KNOWN_PROVIDERS.includes(p));
+}
+
+function hasConfiguredProvider() {
+  return getProviderChain().some((p) => !!PROVIDER_KEY_ENV[p]());
+}
+
+function extractJson(text) {
+  const cleaned = String(text || '')
+    .trim()
+    .replace(/^```(?:json)?\s*\n?/, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (err) {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
+    throw new Error(`Falha ao parsear JSON da resposta da LLM: ${err.message}`);
+  }
+}
+
+// --- Provedores ---
+
+async function callClaude(system, user, { tool, maxTokens }) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada no .env');
+  const client = new Anthropic({ apiKey });
+  const response = await client.messages.create({
+    model: DEFAULT_MODELS.claude,
+    max_tokens: maxTokens,
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    tools: [tool],
+    tool_choice: { type: 'tool', name: tool.name },
+    messages: [{ role: 'user', content: `${user}\n\nUse a ferramenta ${tool.name} para entregar o resultado.` }],
+  });
+  const block = response.content.find((b) => b.type === 'tool_use' && b.name === tool.name);
+  if (block && block.input && typeof block.input === 'object') return block.input;
+  const raw = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  if (!raw) throw new Error('Claude não retornou nem tool_use nem texto');
+  return extractJson(raw);
+}
+
+async function callGemini(system, user, { maxTokens }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no .env');
+  const model = DEFAULT_MODELS.gemini;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const { data } = await axios.post(
+    url,
+    {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [{ text: user }] }],
+      generationConfig: {
+        temperature: 0.4,
+        responseMimeType: 'application/json',
+        maxOutputTokens: maxTokens,
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    },
+    { timeout: 60000, headers: { 'Content-Type': 'application/json' } }
+  );
+  const candidate = data?.candidates?.[0];
+  const text = candidate?.content?.parts?.map((p) => p.text).join('') || '';
+  if (!text) throw new Error(`Gemini retornou resposta vazia (finishReason: ${candidate?.finishReason || 'desconhecido'})`);
+  return extractJson(text);
+}
+
+async function callOpenAICompatible(baseURL, apiKey, model, system, user) {
+  const { data } = await axios.post(
+    `${baseURL}/chat/completions`,
+    {
+      model,
+      temperature: 0.4,
+      response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    },
+    { timeout: 60000, headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' } }
+  );
+  const text = data?.choices?.[0]?.message?.content || '';
+  if (!text) throw new Error('Resposta vazia do provedor');
+  return extractJson(text);
+}
+
+async function callGroq(system, user) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error('GROQ_API_KEY não configurada no .env');
+  return callOpenAICompatible('https://api.groq.com/openai/v1', apiKey, DEFAULT_MODELS.groq, system, user);
+}
+
+async function callGrok(system, user) {
+  const apiKey = process.env.GROK_API_KEY || process.env.XAI_API_KEY;
+  if (!apiKey) throw new Error('GROK_API_KEY (xAI) não configurada no .env');
+  return callOpenAICompatible('https://api.x.ai/v1', apiKey, DEFAULT_MODELS.grok, system, user);
+}
+
+/**
+ * Chama a cadeia de provedores e devolve o objeto JSON parseado.
+ * @param {object} opts
+ * @param {string} opts.system  system prompt (deve descrever o formato JSON esperado p/ os provedores nao-Claude).
+ * @param {string} opts.user    mensagem do usuario.
+ * @param {object} opts.tool    definicao de tool ({ name, description, input_schema }) usada no tool-use do Claude.
+ * @param {number} [opts.maxTokens=3072]
+ */
+async function generateJson({
+  system, user, tool, maxTokens = 3072,
+}) {
+  const chain = getProviderChain();
+  if (!chain.length) throw new Error(`Nenhum provedor válido. Use: ${KNOWN_PROVIDERS.join(', ')}`);
+
+  const errors = [];
+  for (const provider of chain) {
+    if (!PROVIDER_KEY_ENV[provider]()) {
+      console.warn(`[llmJson] provedor "${provider}" sem chave configurada, pulando`);
+      continue;
+    }
+    try {
+      let parsed;
+      if (provider === 'claude') parsed = await callClaude(system, user, { tool, maxTokens });
+      else if (provider === 'gemini') parsed = await callGemini(system, user, { maxTokens });
+      else if (provider === 'groq') parsed = await callGroq(system, user);
+      else parsed = await callGrok(system, user);
+
+      if (!parsed || typeof parsed !== 'object') throw new Error('resposta nao e um objeto JSON');
+      if (errors.length) {
+        console.log(`[llmJson] gerado via "${provider}" após falha de: ${errors.map((e) => e.provider).join(', ')}`);
+      }
+      return { parsed, provider, model: DEFAULT_MODELS[provider] };
+    } catch (err) {
+      console.warn(`[llmJson] provedor "${provider}" falhou: ${err.message}`);
+      errors.push({ provider, message: err.message });
+    }
+  }
+  const detail = errors.map((e) => `${e.provider}: ${e.message}`).join(' | ');
+  throw new Error(`Falha ao gerar JSON em todos os provedores (${detail || 'nenhum provedor tentado'})`);
+}
+
+module.exports = {
+  generateJson,
+  getProviderChain,
+  hasConfiguredProvider,
+};

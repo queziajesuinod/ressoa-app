@@ -37,6 +37,9 @@ module.exports = (sequelize) => {
       videoUploadedAt: { type: DataTypes.DATE, allowNull: true },
       // Marca que o usuario quer gerar recortes deste video (fluxo sob demanda).
       clipsRequested: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // Override das instrucoes de analise/resumo so para este video (Fase 8).
+      // Tem prioridade sobre o padrao do contrato (VideoSettings.analysisInstructions).
+      analysisInstructionsOverride: { type: DataTypes.TEXT, allowNull: true },
     },
     {
       sequelize,

@@ -1,35 +1,38 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Helmet } from 'react-helmet';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
+import { useHistory } from 'react-router-dom';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import TextField from '@mui/material/TextField';
+import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
-import Dialog from '@mui/material/Dialog';
-import DialogTitle from '@mui/material/DialogTitle';
-import DialogContent from '@mui/material/DialogContent';
-import DialogActions from '@mui/material/DialogActions';
 import Button from '@mui/material/Button';
-import Switch from '@mui/material/Switch';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Snackbar from '@mui/material/Snackbar';
 import Alert from '@mui/material/Alert';
-import CircularProgress from '@mui/material/CircularProgress';
+import LinearProgress from '@mui/material/LinearProgress';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
-import EditIcon from '@mui/icons-material/Edit';
+import Grid from '@mui/material/Grid';
+import Paper from '@mui/material/Paper';
+import Collapse from '@mui/material/Collapse';
+import Skeleton from '@mui/material/Skeleton';
 import DeleteIcon from '@mui/icons-material/Delete';
 import StopIcon from '@mui/icons-material/Stop';
-import { PapperBlock } from 'dan-components';
-import brand from 'dan-api/dummy/brand';
+import TuneIcon from '@mui/icons-material/Tune';
+import SearchIcon from '@mui/icons-material/Search';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import PersonIcon from '@mui/icons-material/Person';
+import EditIcon from '@mui/icons-material/Edit';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import VideoLibraryIcon from '@mui/icons-material/VideoLibrary';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import LinkIcon from '@mui/icons-material/Link';
+import { PageHero, EmptyState, SECTION } from 'dan-components/ui/PageKit';
 import {
-  fetchTranscripts, updateTranscript, deleteTranscript, cancelTranscript, regenerateSummary,
+  fetchTranscripts, deleteTranscript, cancelTranscript,
+  fetchVideoSettings, updateVideoSettings,
 } from '../../../utils/youtubeClient';
 
 const STATUS_OPTIONS = [
@@ -50,13 +53,17 @@ function statusChip(status, pct) {
 }
 
 function Transcricoes() {
+  const history = useHistory();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState('');
   const [speaker, setSpeaker] = useState('');
   const [snack, setSnack] = useState({ open: false, msg: '', severity: 'success' });
-  const [editing, setEditing] = useState(null); // transcript sendo editado
-  const [saving, setSaving] = useState(false);
+  // Instrucoes de analise padrao do contrato (Fase 8) — painel inline colapsável.
+  const [instrOpen, setInstrOpen] = useState(false);
+  const [instructions, setInstructions] = useState('');
+  const [instructionsPlaceholder, setInstructionsPlaceholder] = useState('');
+  const [savingInstructions, setSavingInstructions] = useState(false);
 
   const notify = (msg, severity = 'success') => setSnack({ open: true, msg, severity });
 
@@ -75,50 +82,31 @@ function Transcricoes() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
+    fetchVideoSettings()
+      .then((data) => {
+        setInstructions(data.analysisInstructions || '');
+        setInstructionsPlaceholder(data.defaultInstructions || '');
+      })
+      .catch(() => { /* silencioso: painel opcional */ });
+  }, []);
+
+  useEffect(() => {
     const anyProcessing = items.some((t) => t.status === 'processing');
     if (!anyProcessing) return undefined;
     const timer = setInterval(load, 5000);
     return () => clearInterval(timer);
   }, [items, load]);
 
-  const openEdit = (t) => setEditing({
-    id: t.id,
-    videoTitle: t.video ? t.video.title : '',
-    transcript: t.transcript || '',
-    summary: t.summary || '',
-    speaker: t.speaker || '',
-    published: !!t.published,
-  });
-
-  const handleSave = async () => {
-    setSaving(true);
+  const handleSaveInstructions = async () => {
+    setSavingInstructions(true);
     try {
-      await updateTranscript(editing.id, {
-        transcript: editing.transcript,
-        summary: editing.summary,
-        speaker: editing.speaker,
-        published: editing.published,
-      });
-      notify('Transcrição salva.', 'success');
-      setEditing(null);
-      await load();
+      const data = await updateVideoSettings(instructions);
+      setInstructions(data.analysisInstructions || '');
+      notify('Instruções de análise salvas.', 'success');
     } catch (err) {
       notify(err.message, 'error');
     } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRegenerate = async () => {
-    setSaving(true);
-    try {
-      const updated = await regenerateSummary(editing.id);
-      setEditing((e) => ({ ...e, summary: updated.summary || '', speaker: updated.speaker || e.speaker }));
-      notify('Resumo regenerado.', 'success');
-    } catch (err) {
-      notify(err.message, 'error');
-    } finally {
-      setSaving(false);
+      setSavingInstructions(false);
     }
   };
 
@@ -144,85 +132,226 @@ function Transcricoes() {
     }
   };
 
+  const open = (t) => history.push(`/app/transcricoes/${t.id}`);
+
+  const hasFilter = Boolean(status || speaker);
+  const doneCount = items.filter((t) => t.status === 'done').length;
+  const heroStats = items.length ? [
+    { icon: <VideoLibraryIcon fontSize="small" />, value: items.length, label: items.length === 1 ? 'vídeo' : 'vídeos' },
+    { icon: <CheckCircleIcon fontSize="small" />, value: doneCount, label: 'concluídos' },
+  ] : null;
+
   return (
     <div>
-      <Helmet><title>{`${brand.name} - Biblioteca`}</title></Helmet>
-      <PapperBlock title="Biblioteca de transcrições" desc="Todas as transcrições dos seus canais, com resumo e SEO gerados por IA." whiteBg icon="ion-ios-film-outline">
-        <Stack direction="row" spacing={2} sx={{ mb: 2, flexWrap: 'wrap' }}>
-          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 180 }}>
-            {STATUS_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-          </TextField>
-          <TextField size="small" label="Orador" value={speaker} onChange={(e) => setSpeaker(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') load(); }} />
-        </Stack>
+      <Helmet><title>Ressoa — Biblioteca</title></Helmet>
 
-        {loading ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>
-        ) : items.length === 0 ? (
-          <Typography color="textSecondary" sx={{ p: 2 }}>Nenhuma transcrição encontrada.</Typography>
-        ) : (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Vídeo</TableCell>
-                <TableCell>Canal</TableCell>
-                <TableCell>Orador</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell align="center">Publicada</TableCell>
-                <TableCell align="right">Ações</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((t) => (
-                <TableRow key={t.id} hover>
-                  <TableCell>{t.video ? t.video.title : '—'}</TableCell>
-                  <TableCell>{t.video && t.video.channel ? t.video.channel.channelName : '—'}</TableCell>
-                  <TableCell>{t.speaker || '—'}</TableCell>
-                  <TableCell>{statusChip(t.status, t.progressPercent)}</TableCell>
-                  <TableCell align="center">{t.published ? <Chip size="small" color="success" label="Sim" /> : <Chip size="small" variant="outlined" label="Não" />}</TableCell>
-                  <TableCell align="right">
-                    <Tooltip title="Ver / editar">
-                      <IconButton size="small" onClick={() => openEdit(t)}><EditIcon fontSize="small" /></IconButton>
-                    </Tooltip>
-                    {t.status === 'processing' ? (
-                      <Tooltip title="Cancelar">
-                        <IconButton size="small" color="warning" onClick={() => handleCancel(t)}><StopIcon fontSize="small" /></IconButton>
+      <PageHero
+        icon={<VideoLibraryIcon />}
+        grad={SECTION.biblioteca.grad}
+        title="Biblioteca"
+        subtitle="Seus vídeos transcritos — abra a análise com IA e transforme trechos em recortes."
+        stats={heroStats}
+      />
+
+      {/* Instruções de análise (inline, colapsável) */}
+      <Paper elevation={0} sx={{
+        mb: 3, borderRadius: 3, border: '1px solid', borderColor: 'divider', overflow: 'hidden'
+      }}>
+        <Box
+          role="button"
+          tabIndex={0}
+          onClick={() => setInstrOpen((v) => !v)}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInstrOpen((v) => !v); } }}
+          sx={{
+            px: 2.5, py: 1.75, display: 'flex', alignItems: 'center', gap: 1.5, cursor: 'pointer',
+          }}
+        >
+          <TuneIcon fontSize="small" sx={{ color: 'text.secondary' }} />
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ fontWeight: 600 }}>Instruções de análise (padrão deste contrato)</Typography>
+            <Typography variant="caption" color="textSecondary">
+              Define como a IA resume e analisa os vídeos. Pode sobrescrever por vídeo.
+            </Typography>
+          </Box>
+          <ExpandMoreIcon sx={{ transform: instrOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
+        </Box>
+        <Collapse in={instrOpen}>
+          <Box sx={{ px: 2.5, pb: 2.5, pt: 0.5 }}>
+            <TextField
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder={instructionsPlaceholder}
+              fullWidth
+              multiline
+              minRows={3}
+              size="small"
+            />
+            <Box sx={{ mt: 1.5, display: 'flex', justifyContent: 'flex-end' }}>
+              <Button variant="contained" size="small" onClick={handleSaveInstructions} disabled={savingInstructions}>
+                {savingInstructions ? 'Salvando…' : 'Salvar instruções'}
+              </Button>
+            </Box>
+          </Box>
+        </Collapse>
+      </Paper>
+
+      {/* Filtros */}
+      <Paper
+        elevation={0}
+        sx={{
+          p: 1.5,
+          mb: 3,
+          borderRadius: 3,
+          border: '1px solid',
+          borderColor: 'divider',
+          display: 'flex',
+          gap: 2,
+          alignItems: 'center',
+          flexWrap: 'wrap',
+        }}
+      >
+        <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 180 }}>
+          {STATUS_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+        </TextField>
+        <TextField
+          size="small"
+          placeholder="Filtrar por orador…"
+          value={speaker}
+          onChange={(e) => setSpeaker(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') load(); }}
+          InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>) }}
+          sx={{ minWidth: 220, flex: 1 }}
+        />
+      </Paper>
+
+      {loading ? (
+        <Grid container spacing={2.5}>
+          {[0, 1, 2, 3, 4, 5].map((k) => (
+            <Grid item xs={12} sm={6} lg={4} key={k}>
+              <Paper elevation={0} sx={{
+                p: 2.5, borderRadius: 3, border: '1px solid', borderColor: 'divider',
+              }}>
+                <Skeleton variant="rounded" width={96} height={24} sx={{ borderRadius: 2, mb: 1.5 }} />
+                <Skeleton variant="text" width="90%" height={26} />
+                <Skeleton variant="text" width="60%" height={26} sx={{ mb: 1.5 }} />
+                <Skeleton variant="text" width="40%" height={18} sx={{ mb: 2 }} />
+                <Skeleton variant="rounded" height={34} sx={{ borderRadius: 2 }} />
+              </Paper>
+            </Grid>
+          ))}
+        </Grid>
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={<VideoLibraryIcon fontSize="inherit" />}
+          color={SECTION.biblioteca.main}
+          title={hasFilter ? 'Nenhum resultado para esse filtro' : 'Sua biblioteca está vazia'}
+          desc={hasFilter
+            ? 'Ajuste o status ou o orador para ver mais transcrições.'
+            : 'Conecte um canal ou envie vídeos para gerar transcrições, resumos e SEO com IA — e depois transformar os melhores trechos em recortes.'}
+          action={hasFilter ? null : (
+            <Button
+              variant="contained"
+              startIcon={<LinkIcon />}
+              onClick={() => history.push('/app/canais')}
+              sx={{ borderRadius: 3, bgcolor: SECTION.biblioteca.main, '&:hover': { bgcolor: SECTION.biblioteca.main } }}
+            >
+              Conectar canal / enviar vídeo
+            </Button>
+          )}
+        />
+      ) : (
+        <Grid container spacing={2.5}>
+          {items.map((t) => {
+            const isProcessing = t.status === 'processing';
+            return (
+              <Grid item xs={12} sm={6} lg={4} key={t.id}>
+                <Paper
+                  elevation={0}
+                  sx={{
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    borderRadius: 3,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    overflow: 'hidden',
+                    transition: 'transform .18s ease, box-shadow .18s ease',
+                    '&:hover': { transform: 'translateY(-3px)', boxShadow: '0 10px 24px rgba(0,0,0,.10)' },
+                  }}
+                >
+                  {isProcessing ? (
+                    <LinearProgress variant="determinate" value={Math.round(Number(t.progressPercent) || 0)} sx={{ height: 4 }} />
+                  ) : <Box sx={{ height: 4 }} />}
+
+                  <Box sx={{
+                    p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.25, flex: 1
+                  }}>
+                    <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                      {statusChip(t.status, t.progressPercent)}
+                      {t.published ? <Chip size="small" color="success" variant="outlined" label="Publicada" /> : null}
+                    </Stack>
+
+                    <Typography
+                      variant="subtitle1"
+                      sx={{
+                        fontWeight: 600,
+                        lineHeight: 1.35,
+                        cursor: 'pointer',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                        minHeight: 46,
+                      }}
+                      onClick={() => open(t)}
+                      title={t.video ? t.video.title : ''}
+                    >
+                      {t.video ? t.video.title : '—'}
+                    </Typography>
+
+                    <Stack direction="row" spacing={1.5} sx={{ color: 'text.secondary' }}>
+                      {t.video && t.video.channel ? (
+                        <Typography variant="caption" noWrap>{t.video.channel.channelName}</Typography>
+                      ) : null}
+                      {t.speaker ? (
+                        <Typography variant="caption" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+                          <PersonIcon sx={{ fontSize: 14 }} />
+                          {t.speaker}
+                        </Typography>
+                      ) : null}
+                    </Stack>
+
+                    <Box sx={{ flex: 1 }} />
+
+                    <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={() => open(t)} sx={{ flex: 1 }}>
+                        Ver / editar
+                      </Button>
+                      {t.video && t.video.id ? (
+                        <Tooltip title="Resultado da análise (capítulos, ganchos, cortes)">
+                          <IconButton size="small" color="primary" onClick={() => history.push(`/app/videos/${t.video.id}/analise`)}>
+                            <AutoAwesomeIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      ) : null}
+                      {isProcessing ? (
+                        <Tooltip title="Cancelar">
+                          <IconButton size="small" color="warning" onClick={() => handleCancel(t)}><StopIcon fontSize="small" /></IconButton>
+                        </Tooltip>
+                      ) : null}
+                      <Tooltip title="Remover">
+                        <span>
+                          <IconButton size="small" color="error" disabled={isProcessing} onClick={() => handleDelete(t)}><DeleteIcon fontSize="small" /></IconButton>
+                        </span>
                       </Tooltip>
-                    ) : null}
-                    <Tooltip title="Remover">
-                      <span>
-                        <IconButton size="small" color="error" disabled={t.status === 'processing'} onClick={() => handleDelete(t)}><DeleteIcon fontSize="small" /></IconButton>
-                      </span>
-                    </Tooltip>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </PapperBlock>
-
-      <Dialog open={!!editing} onClose={() => !saving && setEditing(null)} fullWidth maxWidth="md">
-        <DialogTitle>{editing ? editing.videoTitle || 'Transcrição' : ''}</DialogTitle>
-        <DialogContent dividers>
-          {editing ? (
-            <Stack spacing={2} sx={{ mt: 1 }}>
-              <TextField label="Orador" value={editing.speaker} onChange={(e) => setEditing((s) => ({ ...s, speaker: e.target.value }))} fullWidth size="small" />
-              <TextField label="Resumo (HTML)" value={editing.summary} onChange={(e) => setEditing((s) => ({ ...s, summary: e.target.value }))} fullWidth multiline minRows={4} />
-              <TextField label="Transcrição" value={editing.transcript} onChange={(e) => setEditing((s) => ({ ...s, transcript: e.target.value }))} fullWidth multiline minRows={8} />
-              <FormControlLabel
-                control={<Switch checked={editing.published} onChange={(e) => setEditing((s) => ({ ...s, published: e.target.checked }))} />}
-                label="Publicada"
-              />
-            </Stack>
-          ) : null}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleRegenerate} disabled={saving || !editing || !editing.transcript}>Regenerar resumo</Button>
-          <Box sx={{ flex: 1 }} />
-          <Button onClick={() => setEditing(null)} disabled={saving}>Fechar</Button>
-          <Button variant="contained" onClick={handleSave} disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</Button>
-        </DialogActions>
-      </Dialog>
+                    </Stack>
+                  </Box>
+                </Paper>
+              </Grid>
+            );
+          })}
+        </Grid>
+      )}
 
       <Snackbar
         open={snack.open}

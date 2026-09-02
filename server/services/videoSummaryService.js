@@ -12,7 +12,7 @@ const KNOWN_PROVIDERS = ['groq', 'grok', 'gemini', 'claude'];
 const DEFAULT_MODELS = {
   claude: process.env.VIDEO_SUMMARY_CLAUDE_MODEL || process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
   gemini: process.env.VIDEO_SUMMARY_GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-  groq: process.env.VIDEO_SUMMARY_GROQ_MODEL || process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+  groq: process.env.VIDEO_SUMMARY_GROQ_MODEL || process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
   grok: process.env.VIDEO_SUMMARY_GROK_MODEL || process.env.GROK_MODEL || 'grok-2-latest',
 };
 
@@ -60,23 +60,34 @@ const TOOL_DEFINITION = {
 
 // Corpo do prompt compartilhado por todos os provedores. O bloco final (formato técnico da
 // resposta) muda conforme o provedor: Claude usa tool-use; os demais usam JSON puro.
-const BASE_PROMPT = `Você é um redator de blog cristão que transforma pregações e ensinos bíblicos em posts otimizados para SEO e leitura confortável no portal de uma igreja.
+// Instrucao padrao quando o contrato/video nao definiu nada (Fase 8). Neutra: o tom
+// se adapta ao proprio conteudo do video, sem fixar nenhum nicho.
+const DEFAULT_INSTRUCTIONS = 'Conteúdo geral. Identifique o tema central do vídeo e adapte o tom e o vocabulário ao assunto e ao público natural desse conteúdo.';
 
-Seu trabalho é pegar a transcrição de um vídeo (pregação, estudo, culto) e produzir:
-1. Um post devocional fluido, calmo, com formatação rica (HTML).
+const BASE_PROMPT = `Você é um redator profissional que transforma vídeos (palestras, aulas, cultos, sermões, podcasts, entrevistas, defesas acadêmicas, etc.) em posts otimizados para SEO e leitura confortável.
+
+═══════════════════════════════════════════════════════════════════
+CONTEXTO E ORIENTAÇÕES DO USUÁRIO
+═══════════════════════════════════════════════════════════════════
+Use as orientações abaixo para entender o domínio do conteúdo, o público-alvo e o tom desejado. Elas têm prioridade sobre suposições genéricas e definem COMO analisar e escrever sobre este material:
+
+{{USER_INSTRUCTIONS}}
+
+Seu trabalho é pegar a transcrição do vídeo e produzir:
+1. Um post fluido e agradável de ler, com formatação rica (HTML), fiel ao tom pedido acima.
 2. Pontos principais para compartilhar em redes sociais.
 3. Metadados de SEO prontos para indexação no Google.
 
 ═══════════════════════════════════════════════════════════════════
 PRINCÍPIOS DE ESCRITA DO RESUMO
 ═══════════════════════════════════════════════════════════════════
-- Linguagem natural, calorosa, próxima de quem lê. Como um pastor escrevendo para a comunidade dele.
+- Linguagem natural, calorosa, próxima de quem lê — como alguém que domina o assunto escrevendo para o público daquele conteúdo.
 - Frases curtas e médias, parágrafos respiráveis (3 a 5 linhas no máximo).
 - Conecte ideias com transições suaves ("E é exatamente aqui que...", "Mas o pregador vai além...", "Repare como...").
 - Mostre, não apenas resuma. Recrie cenas, histórias e exemplos com pinceladas — o leitor precisa sentir o coração da mensagem.
 - Comece com um gancho — uma frase de impacto, pergunta retórica ou cena que prende a atenção.
 - Termine com uma reflexão que convide à aplicação prática.
-- Evite linguagem acadêmica, jargão eclesiástico desnecessário, frases tipo "o pregador divide o tema em três partes".
+- Evite jargão desnecessário e frases meta que descrevem a estrutura do vídeo (ex.: "o palestrante divide o tema em três partes"). Adeque o nível técnico ao tom pedido nas orientações do usuário.
 - Não use "Em primeiro lugar...", "Em segundo lugar..." — quebra o ritmo.
 
 ═══════════════════════════════════════════════════════════════════
@@ -95,11 +106,10 @@ O campo "summary" deve ser HTML válido com a seguinte estrutura:
 ═══════════════════════════════════════════════════════════════════
 FIDELIDADE AO CONTEÚDO
 ═══════════════════════════════════════════════════════════════════
-- Preserve referências bíblicas exatamente como aparecem (João 3:16, Salmos 23, Habacuque 2:4).
-- Preserve nomes bíblicos com grafia correta (Habacuque, Melquisedeque, Sadraque, Mesaque, Abednego, Naamã, etc.).
-- Preserve nomes próprios de pessoas e lugares citados na pregação.
-- Nunca invente histórias, versículos, citações ou conclusões que não estão na transcrição.
-- Mantenha o tom espiritual original sem suavizar nem dramatizar.
+- Preserve referências e citações exatamente como aparecem (versículos, artigos de lei, autores, fontes, dados — ex.: "João 3:16", "art. 5º, CF", "HLEG, 2019").
+- Preserve nomes próprios, termos técnicos e sua grafia correta (pessoas, lugares, conceitos, obras citadas).
+- Nunca invente histórias, citações, dados ou conclusões que não estão na transcrição.
+- Mantenha o tom original do conteúdo sem suavizar nem dramatizar.
 
 ═══════════════════════════════════════════════════════════════════
 BULLET POINTS
@@ -113,15 +123,16 @@ SEO
 ═══════════════════════════════════════════════════════════════════
 - "metaTitle": título otimizado para Google. Entre 50 e 60 caracteres. Pode incluir o assunto principal + emoção/benefício.
 - "metaDescription": resumo conciso e atrativo para o snippet do Google. Entre 140 e 160 caracteres. Termine com algo que convide o clique sem ser sensacionalista.
-- "keywords": array com 5 a 8 palavras-chave/expressões relevantes em português, todas minúsculas, sem hashtags. Misture termos amplos ("fé cristã", "evangelho") com específicos do conteúdo do vídeo (nome do livro bíblico, tema do sermão, ex: "salmo 23", "bom pastor", "pregação sobre confiança").
+- "keywords": array com 5 a 8 palavras-chave/expressões relevantes em português, todas minúsculas, sem hashtags. Misture termos amplos do domínio com termos específicos do conteúdo do vídeo (tema central, nomes, conceitos citados).
 - "slug": versão URL-friendly do título do post (lowercase, sem acentos, palavras separadas por hífen, máximo 80 caracteres). Ex.: "o-bom-pastor-confianca-em-deus".
 
 ═══════════════════════════════════════════════════════════════════
 IDENTIFICAÇÃO DO ORADOR (SPEAKER)
 ═══════════════════════════════════════════════════════════════════
-- Priorize extrair o nome do orador do TÍTULO do vídeo (geralmente vem como "Pr. Aldo", "Pra. Mariana", "Bp. João").
-- Mantenha o título eclesiástico junto: "Pr. Aldo Giovanni", "Pra. Ana Carolina", "Bp. Edir".
-- Se o título não traz, verifique se a transcrição apresenta a pessoa ("hoje recebemos o Pr. Silas", "vamos ouvir a Pra. Inês").
+- Orador = quem apresenta/ministra o conteúdo (palestrante, professor(a), pregador(a), entrevistado(a), apresentador(a)).
+- Priorize extrair o nome do orador do TÍTULO do vídeo (ex.: "Pr. Aldo", "Pra. Mariana", "Prof. Carlos", "Dra. Jhenny").
+- Mantenha o título/pronome de tratamento junto do nome: "Pr. Aldo Giovanni", "Profa. Ana Carolina", "Dr. Edir", "Me. João".
+- Se o título não traz, verifique se a transcrição apresenta a pessoa ("hoje recebemos o Pr. Silas", "com vocês, a Profa. Inês").
 - Se ainda não for identificável, retorne string vazia "" — NUNCA invente nome.
 - Use apenas o NOME do orador, sem o tema ou contexto extra. Errado: "Pr. Aldo - Sobre família". Certo: "Pr. Aldo".`;
 
@@ -143,9 +154,23 @@ Responda APENAS com um único objeto JSON válido (sem markdown, sem crases, sem
 - "speaker": string com o nome do orador, ou "" se não for identificável.
 Não inclua nenhum texto, comentário ou explicação fora do objeto JSON.`;
 
-// Exportado para retrocompatibilidade / testes.
-const SYSTEM_PROMPT = `${BASE_PROMPT}\n\n${CLAUDE_FORMAT_ENDING}`;
-const JSON_SYSTEM_PROMPT = `${BASE_PROMPT}\n\n${JSON_FORMAT_ENDING}`;
+// Injeta as instrucoes do usuario no corpo do prompt. Vazio -> usa o default neutro.
+function withInstructions(instructions) {
+  const value = (typeof instructions === 'string' && instructions.trim())
+    ? instructions.trim()
+    : DEFAULT_INSTRUCTIONS;
+  return BASE_PROMPT.replace('{{USER_INSTRUCTIONS}}', value);
+}
+
+// Monta o system prompt final para o provedor. `json=true` para provedores que
+// respondem JSON puro; `false` (default) para o Claude (tool-use).
+function buildSystemPrompt(instructions, { json = false } = {}) {
+  const ending = json ? JSON_FORMAT_ENDING : CLAUDE_FORMAT_ENDING;
+  return `${withInstructions(instructions)}\n\n${ending}`;
+}
+
+// Exportado para retrocompatibilidade / testes (usa o default de instrucoes).
+const SYSTEM_PROMPT = buildSystemPrompt(null, { json: false });
 
 function extractJson(text) {
   const cleaned = String(text || '')
@@ -172,7 +197,7 @@ function buildUserMessage(transcript, { title, language }) {
 
 // ───────────────────────────── Provedores ─────────────────────────────
 
-async function callClaude(userMessage) {
+async function callClaude(userMessage, systemPrompt) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada no .env');
 
@@ -180,7 +205,7 @@ async function callClaude(userMessage) {
   const response = await client.messages.create({
     model: DEFAULT_MODELS.claude,
     max_tokens: MAX_TOKENS,
-    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }],
     tools: [TOOL_DEFINITION],
     tool_choice: { type: 'tool', name: TOOL_NAME },
     messages: [{ role: 'user', content: `${userMessage}\n\nUse a ferramenta ${TOOL_NAME} para entregar o resultado.` }],
@@ -195,7 +220,7 @@ async function callClaude(userMessage) {
   return { parsed: extractJson(rawText), model: response.model };
 }
 
-async function callGemini(userMessage) {
+async function callGemini(userMessage, systemPrompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no .env');
   const model = DEFAULT_MODELS.gemini;
@@ -204,7 +229,7 @@ async function callGemini(userMessage) {
   const { data } = await axios.post(
     url,
     {
-      systemInstruction: { parts: [{ text: JSON_SYSTEM_PROMPT }] },
+      systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userMessage }] }],
       generationConfig: {
         temperature: 0.3,
@@ -222,7 +247,7 @@ async function callGemini(userMessage) {
   return { parsed: extractJson(text), model };
 }
 
-async function callOpenAICompatible(baseURL, apiKey, model, userMessage) {
+async function callOpenAICompatible(baseURL, apiKey, model, userMessage, systemPrompt) {
   const { data } = await axios.post(
     `${baseURL}/chat/completions`,
     {
@@ -230,7 +255,7 @@ async function callOpenAICompatible(baseURL, apiKey, model, userMessage) {
       temperature: 0.3,
       response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: JSON_SYSTEM_PROMPT },
+        { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
       ],
     },
@@ -241,16 +266,16 @@ async function callOpenAICompatible(baseURL, apiKey, model, userMessage) {
   return { parsed: extractJson(text), model };
 }
 
-async function callGroq(userMessage) {
+async function callGroq(userMessage, systemPrompt) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error('GROQ_API_KEY não configurada no .env');
-  return callOpenAICompatible('https://api.groq.com/openai/v1', apiKey, DEFAULT_MODELS.groq, userMessage);
+  return callOpenAICompatible('https://api.groq.com/openai/v1', apiKey, DEFAULT_MODELS.groq, userMessage, systemPrompt);
 }
 
-async function callGrok(userMessage) {
+async function callGrok(userMessage, systemPrompt) {
   const apiKey = process.env.GROK_API_KEY || process.env.XAI_API_KEY;
   if (!apiKey) throw new Error('GROK_API_KEY (xAI) não configurada no .env');
-  return callOpenAICompatible('https://api.x.ai/v1', apiKey, DEFAULT_MODELS.grok, userMessage);
+  return callOpenAICompatible('https://api.x.ai/v1', apiKey, DEFAULT_MODELS.grok, userMessage, systemPrompt);
 }
 
 const PROVIDER_FNS = {
@@ -300,7 +325,7 @@ function normalizeResult(parsed, meta) {
   };
 }
 
-async function generateSummary(transcript, { title, language = 'pt' } = {}) {
+async function generateSummary(transcript, { title, language = 'pt', instructions = null } = {}) {
   if (!transcript || !transcript.trim()) {
     throw new Error('Transcrição vazia');
   }
@@ -311,6 +336,9 @@ async function generateSummary(transcript, { title, language = 'pt' } = {}) {
   }
 
   const userMessage = buildUserMessage(transcript, { title, language });
+  // Claude usa tool-use; os demais respondem JSON puro. Ambos recebem as mesmas instrucoes.
+  const claudePrompt = buildSystemPrompt(instructions, { json: false });
+  const jsonPrompt = buildSystemPrompt(instructions, { json: true });
   const errors = [];
 
   for (const provider of chain) {
@@ -319,7 +347,8 @@ async function generateSummary(transcript, { title, language = 'pt' } = {}) {
       continue;
     }
     try {
-      const { parsed, model } = await PROVIDER_FNS[provider](userMessage);
+      const systemPrompt = provider === 'claude' ? claudePrompt : jsonPrompt;
+      const { parsed, model } = await PROVIDER_FNS[provider](userMessage, systemPrompt);
       const result = normalizeResult(parsed, { provider, model });
       if (!result.summary) throw new Error('resumo vazio na resposta');
       if (errors.length) {
@@ -340,5 +369,7 @@ module.exports = {
   generateSummary,
   getProviderChain,
   hasConfiguredProvider,
+  buildSystemPrompt,
+  DEFAULT_INSTRUCTIONS,
   SYSTEM_PROMPT,
 };

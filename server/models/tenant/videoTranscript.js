@@ -21,6 +21,16 @@ module.exports = (sequelize) => {
       transcript: { type: DataTypes.TEXT, allowNull: true },
       // Segmentos com timestamps do Whisper: [{ start, end, text }]. Base para recortes.
       segments: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
+      // Timestamps por PALAVRA: [{ word, start, end }] (absolutos). Legendas sincronizadas.
+      words: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
+      // Capítulos temáticos (Fase 13): [{ index, title, theme, startSeconds, endSeconds, summary }].
+      chapters: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
+      // Ganchos pontuados (Fase 14): [{ startSeconds, endSeconds, quote, score, type, reason }].
+      hooks: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
+      // Ranking de emoções (Fase 18): [{ emotion, intensity, theme, startSeconds, endSeconds, quote }].
+      emotions: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
+      // Quando a análise (capítulos/ganchos) foi gerada pela última vez.
+      insightsGeneratedAt: { type: DataTypes.DATE, allowNull: true },
       summary: { type: DataTypes.TEXT, allowNull: true },
       bulletPoints: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
       published: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },

@@ -15,18 +15,19 @@ const lightPalette = {
       },
     },
   },
+  // Marca Ressoa — índigo baseado em #111184 (primária) + violeta de apoio (secundária).
   blueCyanTheme: {
     palette: {
       primary: {
-        light: '#E1F5FE',
-        main: '#039BE5',
-        dark: '#01579B',
+        light: '#E8E8FB',
+        main: '#2A2AAE',
+        dark: '#111184',
         contrastText: '#fff',
       },
       secondary: {
-        light: '#E0F7FA',
-        main: '#00BCD4',
-        dark: '#00838F',
+        light: '#EDE4FB',
+        main: '#7635DE',
+        dark: '#4E1FA6',
         contrastText: '#fff',
       },
     },

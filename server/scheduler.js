@@ -1,4 +1,5 @@
 const videoTranscriptWorker = require('./services/videoTranscriptWorker');
+const videoClipRenderService = require('./services/videoClipRenderService');
 
 // Scheduler minimalista. Por ora so o worker de transcricao cross-tenant; outros
 // jobs (sync automatico de canais, limpeza de clips, etc.) entram nas proximas fases.
@@ -19,6 +20,11 @@ async function tick() {
 function startScheduler() {
   if (started) return;
   started = true;
+
+  // Recupera recortes travados em 'rendering' (a fila em memória não sobrevive ao restart).
+  videoClipRenderService.recoverStaleRenders().catch((err) => {
+    console.error('[scheduler] erro ao recuperar renders orfaos:', err.message);
+  });
 
   const cfg = videoTranscriptWorker.getConfig();
   if (!cfg.enabled) {

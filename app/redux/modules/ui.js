@@ -22,8 +22,8 @@ const initialState = {
   direction: 'ltr',
   type: 'light', // light or dark
   gradient: true, // true or false
-  decoration: true, // true or false
-  bgPosition: 'full', // half, header, full
+  decoration: false, // sem SVG decorativo (visual mais limpo)
+  bgPosition: 'header', // azul só no topo; conteúdo em fundo claro (half, header, full)
   layout: 'left-sidebar', // big-sidebar, left-sidebar, top-navigation, mega-menu
   /* End settings */
   palette: [

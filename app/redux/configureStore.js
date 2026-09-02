@@ -5,16 +5,30 @@
 import { createStore, applyMiddleware, compose } from 'redux';
 import { routerMiddleware } from 'connected-react18-router';
 import createSagaMiddleware from 'redux-saga';
-import { persistStore, persistReducer } from 'redux-persist';
+import { persistStore, persistReducer, createMigrate } from 'redux-persist';
 import storage from 'redux-persist/lib/storage';
 import createReducer from './reducers';
 
 const sagaMiddleware = createSagaMiddleware();
 
+// Migrations do estado persistido (localStorage). Bump da versao forca
+// re-aplicar as novas escolhas de tema mesmo em quem ja tinha o antigo salvo.
+const migrations = {
+  // v1: visual mais limpo (azul so no topo, sem SVG decorativo)
+  1: (state) => ({
+    ...state,
+    ui: state.ui ? {
+      ...state.ui, decoration: false, bgPosition: 'header',
+    } : state.ui,
+  }),
+};
+
 const persistConfig = {
   key: 'dandelion',
+  version: 1,
   storage,
-  whitelist: ['ui']
+  whitelist: ['ui'],
+  migrate: createMigrate(migrations, { debug: false }),
 };
 
 const persistedReducer = persistReducer(persistConfig, createReducer());

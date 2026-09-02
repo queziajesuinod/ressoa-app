@@ -1,6 +1,7 @@
 const fss = require('fs');
 const whisper = require('./transcription');
 const videoSummary = require('./videoSummaryService');
+const videoSettings = require('./videoSettingsService');
 const { slugify } = require('../utils/slugify');
 
 // MULTI-TENANT: todas as funcoes recebem `models` (ligados ao schema do contrato).
@@ -64,15 +65,17 @@ async function markTranscriptPending(models, youtubeVideoId) {
   return transcript;
 }
 
-async function generateAndSaveSummary(transcript, video) {
+async function generateAndSaveSummary(models, transcript, video) {
   if (!videoSummary.hasConfiguredProvider()) {
     console.warn('[summary] nenhum provedor de LLM configurado, pulando geracao de resumo');
     return null;
   }
   try {
+    const instructions = await videoSettings.resolveInstructions(models, video);
     const result = await videoSummary.generateSummary(htmlToPlainText(transcript.transcript), {
       title: video.title,
       language: transcript.language || 'pt',
+      instructions,
     });
     transcript.summary = result.summary;
     transcript.bulletPoints = result.bulletPoints;
@@ -117,6 +120,7 @@ async function runTranscriptionJob(models, video, transcript, mediaPath) {
 
     transcript.transcript = result.text;
     transcript.segments = Array.isArray(result.segments) && result.segments.length ? result.segments : null;
+    transcript.words = Array.isArray(result.words) && result.words.length ? result.words : null;
     transcript.language = result.language || 'pt';
     transcript.source = whisper.getEngine() === 'local' ? 'whisper' : 'whisper_api';
     transcript.status = 'done';
@@ -126,7 +130,7 @@ async function runTranscriptionJob(models, video, transcript, mediaPath) {
     transcript.progressStage = 'summary';
     await transcript.save();
 
-    await generateAndSaveSummary(transcript, video);
+    await generateAndSaveSummary(models, transcript, video);
     transcript.progressStage = null;
     await transcript.save();
 
@@ -195,9 +199,13 @@ async function regenerateSummary(models, transcriptId) {
   if (!transcript) throw new Error('Transcricao nao encontrada');
   if (!transcript.transcript) throw new Error('Transcricao sem texto para resumir');
 
+  const instructions = transcript.video
+    ? await videoSettings.resolveInstructions(models, transcript.video)
+    : null;
   const result = await videoSummary.generateSummary(htmlToPlainText(transcript.transcript), {
     title: transcript.video && transcript.video.title,
     language: transcript.language || 'pt',
+    instructions,
   });
   transcript.summary = result.summary;
   transcript.bulletPoints = result.bulletPoints;

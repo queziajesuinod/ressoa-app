@@ -4,6 +4,10 @@ const { Op, fn, col } = require('sequelize');
 const audioStorage = require('../services/audioStorageService');
 const transcriptionService = require('../services/transcriptionService');
 const videoTranscriptWorker = require('../services/videoTranscriptWorker');
+const videoSettingsService = require('../services/videoSettingsService');
+const videoUploadService = require('../services/videoUploadService');
+const videoSummary = require('../services/videoSummaryService');
+const videoSubtitleService = require('../services/videoSubtitleService');
 const { slugify } = require('../utils/slugify');
 
 // Rotas AUTENTICADAS de transcricao (autenticado + tenantContext -> req.models).
@@ -33,13 +37,22 @@ async function listar(req, res) {
         as: 'video',
         required: true,
         ...(channelId ? { where: { youtubeChannelId: channelId } } : {}),
-        include: [{ model: req.models.YoutubeChannel, as: 'channel' }],
+        // Só o necessário do canal (evita trafegar/expor tokens OAuth e campos grandes).
+        include: [{
+          model: req.models.YoutubeChannel,
+          as: 'channel',
+          attributes: ['id', 'channelId', 'channelName', 'channelThumbnailUrl'],
+        }],
       },
     ];
 
     const { rows, count } = await req.models.VideoTranscript.findAndCountAll({
-      // segments (timestamps) podem ser grandes; nao trafegam na listagem, so no detalhe.
-      attributes: { exclude: ['segments'] },
+      // A listagem só usa status/progresso/idioma + dados do vídeo/canal. Exclui as colunas
+      // PESADAS (words/segments podem ter milhares de itens; texto/resumo/keywords são grandes)
+      // — elas só trafegam no DETALHE. Corta drasticamente o tamanho/tempo da resposta.
+      attributes: {
+        exclude: ['segments', 'words', 'emotions', 'chapters', 'hooks', 'transcript', 'summary', 'bulletPoints', 'seoKeywords'],
+      },
       where,
       include,
       order: [['updatedAt', 'DESC']],
@@ -183,6 +196,66 @@ async function uploadAudio(req, res) {
   }
 }
 
+// Upload de VIDEO avulso (Fase 7): sem canal do YouTube. Salva o video, extrai o
+// audio e cria o YoutubeVideo + transcript 'pending' no canal virtual "Uploads manuais".
+async function uploadVideo(req, res) {
+  try {
+    if (!req.file) return res.status(400).json({ message: 'Arquivo de vídeo não enviado' });
+
+    const result = await videoUploadService.processVideoUpload(
+      req.models, req.tenantSchema, req.file, { title: req.body.title }
+    );
+
+    return res.status(201).json({
+      video: {
+        id: result.video.id,
+        videoId: result.video.videoId,
+        title: result.video.title,
+        durationSeconds: result.video.durationSeconds,
+        audioReady: Boolean(result.video.audioPath),
+      },
+      channelId: result.channel.id,
+      transcript: { id: result.transcript.id, status: result.transcript.status },
+      warning: result.warning || null,
+    });
+  } catch (err) {
+    if (req.file && req.file.path) {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+    }
+    console.error('[videoTranscript] uploadVideo:', err);
+    return res.status(500).json({ message: err.message });
+  }
+}
+
+// Importa um VIDEO por URL (YouTube etc.): o yt-dlp baixa e o resto segue o mesmo
+// fluxo do upload manual. Pode demorar (download); responde 201 ao concluir.
+async function importVideoFromUrl(req, res) {
+  try {
+    const url = String(req.body.url || '').trim();
+    if (!url) return res.status(400).json({ message: 'Informe o link do vídeo' });
+
+    const result = await videoUploadService.processVideoFromUrl(
+      req.models, req.tenantSchema, url, { title: req.body.title }
+    );
+
+    return res.status(201).json({
+      video: {
+        id: result.video.id,
+        videoId: result.video.videoId,
+        title: result.video.title,
+        durationSeconds: result.video.durationSeconds,
+        audioReady: Boolean(result.video.audioPath),
+      },
+      channelId: result.channel.id,
+      transcript: { id: result.transcript.id, status: result.transcript.status },
+      warning: result.warning || null,
+    });
+  } catch (err) {
+    console.error('[videoTranscript] importVideoFromUrl:', err);
+    return res.status(500).json({ message: err.message });
+  }
+}
+
 // Dispara a transcricao on-demand: marca 'processing' de forma sincrona (feedback
 // imediato) e roda o Whisper em background; done/failed ficam gravados no transcript.
 async function transcribeUploadedAudio(req, res) {
@@ -299,6 +372,29 @@ async function remover(req, res) {
   }
 }
 
+// Exporta a transcrição inteira (?format=srt|vtt|txt|txt-tc) como download.
+async function exportarTranscricao(req, res) {
+  try {
+    const transcript = await req.models.VideoTranscript.findByPk(req.params.id, {
+      attributes: ['transcript', 'segments'],
+      include: [{ model: req.models.YoutubeVideo, as: 'video', attributes: ['title', 'videoId'] }],
+    });
+    if (!transcript) return res.status(404).json({ message: 'Transcricao nao encontrada' });
+
+    const { content, ext, mime } = videoSubtitleService.exportTranscript(transcript, req.query.format);
+    if (!content || !content.trim()) return res.status(400).json({ message: 'Transcrição vazia (sem texto para exportar)' });
+
+    const base = (transcript.video && transcript.video.title) || 'transcricao';
+    const filename = `${slugify(base, { maxLength: 60 }) || 'transcricao'}.${ext}`;
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.status(200).send(content);
+  } catch (err) {
+    console.error('[videoTranscript] exportar:', err.message);
+    return res.status(500).json({ message: err.message });
+  }
+}
+
 async function cancelar(req, res) {
   try {
     const result = await transcriptionService.cancelTranscript(req.models, req.params.id);
@@ -339,6 +435,52 @@ async function regerarResumo(req, res) {
   }
 }
 
+// --- Configuracoes de analise (Fase 8) ---
+
+// Padrao de instrucoes de analise do CONTRATO (+ o default do sistema como placeholder).
+async function buscarVideoSettings(req, res) {
+  try {
+    const settings = await videoSettingsService.getSettings(req.models);
+    return res.status(200).json({
+      analysisInstructions: settings.analysisInstructions || '',
+      defaultInstructions: videoSummary.DEFAULT_INSTRUCTIONS,
+    });
+  } catch (err) {
+    console.error('[videoSettings] buscar:', err.message);
+    return res.status(500).json({ message: err.message });
+  }
+}
+
+async function atualizarVideoSettings(req, res) {
+  try {
+    const settings = await videoSettingsService.updateSettings(req.models, {
+      analysisInstructions: req.body.analysisInstructions,
+    });
+    return res.status(200).json({
+      analysisInstructions: settings.analysisInstructions || '',
+      defaultInstructions: videoSummary.DEFAULT_INSTRUCTIONS,
+    });
+  } catch (err) {
+    console.error('[videoSettings] atualizar:', err.message);
+    return res.status(400).json({ message: err.message });
+  }
+}
+
+// Override das instrucoes de analise so para um video (string vazia limpa o override).
+async function atualizarInstrucoesVideo(req, res) {
+  try {
+    const video = await req.models.YoutubeVideo.findByPk(req.params.videoId);
+    if (!video) return res.status(404).json({ message: 'Video nao encontrado' });
+    const raw = req.body.analysisInstructionsOverride;
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    await video.update({ analysisInstructionsOverride: value || null });
+    return res.status(200).json({ id: video.id, analysisInstructionsOverride: video.analysisInstructionsOverride || '' });
+  } catch (err) {
+    console.error('[videoSettings] atualizarInstrucoesVideo:', err.message);
+    return res.status(400).json({ message: err.message });
+  }
+}
+
 // Status do worker cross-tenant (config + se esta rodando + janela horaria).
 async function statusWorker(req, res) {
   try {
@@ -362,16 +504,22 @@ async function rodarWorkerAgora(req, res) {
 module.exports = {
   listar,
   listarSpeakers,
+  buscarVideoSettings,
+  atualizarVideoSettings,
+  atualizarInstrucoesVideo,
   statusWorker,
   rodarWorkerAgora,
   buscarPorId,
   buscarProgresso,
   buscarProgressoBatch,
   uploadAudio,
+  uploadVideo,
+  importVideoFromUrl,
   baixarAudio,
   transcribeUploadedAudio,
   atualizar,
   remover,
+  exportarTranscricao,
   cancelar,
   reativarTranscricao,
   enfileirar,

@@ -8,6 +8,7 @@ const router = express.Router();
 // Publicas
 router.post('/auth/signup', authController.signup);
 router.post('/auth/login', authController.login);
+router.post('/auth/forgot-password', authController.forgotPassword);
 
 // Protegidas (autenticado -> resolve contrato -> handler)
 router.get('/me', autenticado, tenantContext, authController.me);
