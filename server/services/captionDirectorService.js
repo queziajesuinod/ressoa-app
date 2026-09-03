@@ -99,6 +99,7 @@ function normalizeTracks(raw, { clipStart, clipEnd }) {
       animation: ANIMS.includes(String(t.animation)) ? String(t.animation) : 'palavra',
       wordScale: clamp(Number(t.wordScale) || 1.15, 1, 1.8),
       color: (typeof t.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.color.trim())) ? t.color.trim().toUpperCase() : null,
+      fontFamily: (typeof t.fontFamily === 'string' && t.fontFamily.trim()) ? t.fontFamily.trim().slice(0, 40) : null,
       label: t.label ? String(t.label).trim().slice(0, 40) : null,
     });
   }

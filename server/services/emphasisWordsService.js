@@ -252,12 +252,21 @@ function fmt(sec) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function buildSystem(instructions) {
+const EMPH_DENSITY = {
+  low: 'POUQUÍSSIMAS palavras: 1 a cada ~10–14s. Só o clímax absoluto. Menos é mais.',
+  medium: 'POUCAS palavras: 1 a cada ~5–8s. Só os momentos que merecem impacto. Nunca destaque a fala inteira.',
+  high: 'Ritmo intenso: 1 a cada ~3–5s, mas ainda com curadoria (nunca a fala inteira).',
+};
+
+function buildSystem(instructions, density) {
   const domain = (instructions && instructions.trim()) ? instructions.trim() : 'Conteúdo geral.';
+  const dens = EMPH_DENSITY[density] || EMPH_DENSITY.medium;
   return `Você é um MOTION DESIGNER de Reels/Shorts no estilo CapCut profissional, com ótimo gosto tipográfico. Além da legenda corrida, você faz PALAVRAS-CHAVE saltarem na tela: grandes, posicionadas e animadas — algumas passando ATRÁS do sujeito para dar profundidade.
 
 CONTEXTO DO CONTEÚDO:
 ${domain}
+
+DENSIDADE DESTE CONTRATO: ${dens}
 
 REGRA DE OURO — HARMONIA:
 - UMA cor só ("accentColor") em TODAS as palavras. Nada de arco-íris. A cor amarra o visual; a variação vem da FONTE, do tamanho, da posição e da animação.
@@ -353,7 +362,7 @@ function currentColor(clip) {
 }
 
 // Gera (e salva) as palavras de destaque via IA. Retorna { items, anchor, provider }.
-async function generateEmphasis(models, clipId) {
+async function generateEmphasis(models, clipId, opts = {}) {
   const {
     clip, clipStart, clipEnd, segments, words,
   } = await loadClipContext(models, clipId);
@@ -367,7 +376,7 @@ async function generateEmphasis(models, clipId) {
   const instructions = video ? await videoSettings.resolveInstructions(models, video) : null;
   const plan = clipStyle.getEffectiveStyle(clip);
 
-  const system = buildSystem(instructions);
+  const system = buildSystem(instructions, opts.density);
   const user = buildUser(segments, {
     title: clip.title || (video && video.title), clipStart, clipEnd, emotions, hooks,
   });

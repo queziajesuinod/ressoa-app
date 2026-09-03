@@ -72,6 +72,13 @@ async function generatePreview(models, clipId, rawPlan, win) {
 const PREVIEW_W = 540;
 const PREVIEW_H = 960;
 
+// Progresso da PRÉVIA (o recorte inteiro pode demorar) — mapa em memória consultável por poll.
+const previewProgress = new Map();
+const progKey = (schema, clipId) => `${schema}:${clipId}`;
+function getPreviewProgress(schema, clipId) {
+  return previewProgress.get(progKey(schema, clipId)) || null;
+}
+
 async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = {}) {
   const clip = await models.VideoClip.findByPk(clipId, {
     include: [{ model: models.YoutubeVideo, as: 'video' }],
@@ -93,6 +100,13 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
   const maxSecs = Number(opts.maxSeconds) || Number(process.env.CLIP_PREVIEW_MAX_SECONDS) || 30;
   const dur = Math.max(1, Math.min(end - start, maxSecs));
   const capped = (end - start) > dur;
+
+  // Progresso (poll) — o passo final (composição) usa o tempo real do ffmpeg; os passos
+  // intermediários (enquadrar/matte/legenda) são marcadores de fase.
+  const key = progKey(schema, clip.id);
+  const setProg = (pct, phase) => previewProgress.set(key, { pct: Math.min(100, Math.max(0, Math.round(pct))), phase });
+  const mapProg = (base, top, phase) => (p) => setProg(base + (p / 100) * (top - base), phase);
+  setProg(3, 'Preparando…');
 
   const transcript = await models.VideoTranscript.findOne({ where: { youtubeVideoId: video.id } });
   const segments = transcript && Array.isArray(transcript.segments) ? transcript.segments : [];
@@ -132,11 +146,13 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
       tbsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ressoa-tbsp-'));
       const base = path.join(tbsDir, 'base.mp4');
       const matte = path.join(tbsDir, 'matte.mp4');
+      setProg(8, 'Enquadrando o recorte…');
       await ffmpeg.runFfmpeg([
         '-y', '-ss', String(start), '-i', video.videoPath, '-t', String(dur),
         '-filter_complex', `${filter};[v]${S}[vs]`, '-map', '[vs]', '-an',
         '-threads', previewThreads, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '18', '-pix_fmt', 'yuv420p', base,
       ]);
+      setProg(22, 'Recortando o sujeito (matte)…');
       await subjectMatte.matteSubject(base, matte, { procHeight: 480 });
 
       const writeAssFile = async (name, content) => { await fsp.writeFile(path.join(tbsDir, name), content, 'utf8'); return name; };
@@ -163,7 +179,8 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
       if (capName && !plan.textBehindSubject) { parts.push(`${cur}ass=${capName}[cf]`); cur = '[cf]'; }
       if (feContent) { parts.push(`${cur}ass=fe.ass[ff]`); cur = '[ff]'; }
       parts.push(`${cur}null[vout]`);
-      await ffmpeg.runFfmpeg(['-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[vout]', '-map', '0:a?', ...(af ? ['-af', af] : []), ...enc, outPath], { cwd: tbsDir });
+      setProg(50, 'Compondo legenda + sujeito…');
+      await ffmpeg.runFfmpegWithProgress(['-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[vout]', '-map', '0:a?', ...(af ? ['-af', af] : []), ...enc, outPath], { cwd: tbsDir, durationSeconds: dur, onProgress: mapProg(50, 95, 'Compondo legenda + sujeito…') });
     } else if (engine === 'remotion') {
       // Prévia no motor Remotion: camada de legenda sobreposta ao layout, escalada p/ prévia.
       const prep = remotion.prepare({
@@ -173,6 +190,7 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
       let graph;
       let label = '[vbody]';
       if (prep.words.length) {
+        setProg(22, 'Renderizando legenda (Remotion)…');
         capPath = path.join(os.tmpdir(), `ressoa-prevcap-${clip.id}-${crypto.randomBytes(4).toString('hex')}.mov`);
         await remotion.renderCaptionLayer(capPath, prep);
         inputs.push('-i', capPath);
@@ -188,10 +206,11 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
         graph = `${graph};${label}ass=fe.ass[vout]`;
         label = '[vout]';
       }
-      await ffmpeg.runFfmpeg([
+      setProg(45, 'Compondo o vídeo…');
+      await ffmpeg.runFfmpegWithProgress([
         '-y', ...inputs, '-filter_complex', graph, '-map', label, '-map', '0:a?',
         ...(af ? ['-af', af] : []), ...enc, outPath,
-      ], { cwd });
+      ], { cwd, durationSeconds: dur, onProgress: mapProg(45, 95, 'Compondo o vídeo…') });
     } else {
       // Motor LIBASS (rápido): layout -> escala p/ prévia -> queima legenda (+ frente-emphasis).
       const { content: assContent, hasEvents } = ass.buildAss(segments, plan, start, start + dur, clip.caption || clip.title, words, clip.captionPlan);
@@ -213,10 +232,11 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
           label = '[vout]';
         }
       }
-      await ffmpeg.runFfmpeg([
+      setProg(8, 'Renderizando…');
+      await ffmpeg.runFfmpegWithProgress([
         '-y', ...inputs, '-filter_complex', graph, '-map', label, '-map', '0:a?',
         ...(af ? ['-af', af] : []), ...enc, outPath,
-      ], { cwd });
+      ], { cwd, durationSeconds: dur, onProgress: mapProg(8, 95, 'Renderizando…') });
     }
 
     // MOTION GRAPHICS (só na "Prévia real"): pós-composição por cima do preview já gerado —
@@ -224,6 +244,7 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
     if (opts.real) {
       const motionItems = remotionMotion.motionInWindow(clip.captionPlan, start, start + dur);
       if (motionItems.length) {
+        setProg(96, 'Aplicando motion…');
         const prep = remotionMotion.prepareMotion(clip.captionPlan.motion, start, start + dur, plan);
         if (prep.elements.length) {
           motionPath = path.join(os.tmpdir(), `ressoa-motionp-${clip.id}-${crypto.randomBytes(4).toString('hex')}.mov`);
@@ -239,6 +260,7 @@ async function generatePreviewClip(models, schema, clipId, rawPlan, win, opts = 
     if (capPath) await fsp.rm(capPath, { force: true }).catch(() => {});
     if (tbsDir) await fsp.rm(tbsDir, { recursive: true, force: true }).catch(() => {});
     if (motionPath) await fsp.rm(motionPath, { force: true }).catch(() => {});
+    previewProgress.delete(key);
   }
 
   return {
@@ -309,5 +331,5 @@ async function generateWaveform(models, clipId) {
 }
 
 module.exports = {
-  generatePreview, generatePreviewClip, generateSourceFrame, generateWaveform,
+  generatePreview, generatePreviewClip, generateSourceFrame, generateWaveform, getPreviewProgress,
 };

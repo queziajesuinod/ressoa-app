@@ -239,9 +239,10 @@ function packLines(timed, perLine) {
   return lines;
 }
 
-function buildStyleHeader(cap) {
+// Uma linha "Style:" do ASS. `fontFamily`/`color` permitem estilos por trecho (mesma base).
+function styleLine(name, cap, fontFamily, color) {
   const bold = cap.weight === 'bold' ? -1 : 0;
-  const primary = assColor(cap.color, 0);
+  const primary = assColor(color || cap.color, 0);
   const align = ALIGN[cap.position] || 2;
   const marginV = cap.position === 'centro' ? 0 : 140;
   let borderStyle;
@@ -262,6 +263,13 @@ function buildStyleHeader(cap) {
     backColour = assColor('#000000', 80);
     outlineColour = assColor('#000000', 0);
   }
+  return `Style: ${name},${fontFamily || cap.fontFamily},${cap.fontSize},${primary},${primary},${outlineColour},${backColour},${bold},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${align},80,80,${marginV},1`;
+}
+
+// Cabeçalho .ass. `extraStyles` = [{name,fontFamily,color}] p/ estilos por trecho (fonte/cor).
+function buildStyleHeader(cap, extraStyles = []) {
+  const styles = [styleLine('Default', cap)];
+  extraStyles.forEach((s) => styles.push(styleLine(s.name, cap, s.fontFamily, s.color)));
   return [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -272,7 +280,7 @@ function buildStyleHeader(cap) {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${cap.fontFamily},${cap.fontSize},${primary},${primary},${outlineColour},${backColour},${bold},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${align},80,80,${marginV},1`,
+    ...styles,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -283,7 +291,9 @@ const CAPTION_ANIMS = ['nenhuma', 'fade', 'palavra', 'pop', 'bounce', 'slide', '
 
 // Gera os eventos ASS para um conjunto de palavras (com tempo RELATIVO) usando UM estilo de
 // legenda `cap`. Extraído para permitir estilos DIFERENTES por trecho (timeline/captionPlan).
-function emitEvents(timed, cap, { hasReal, off, dur }) {
+function emitEvents(timed, cap, {
+  hasReal, off, dur, styleName = 'Default',
+}) {
   const events = [];
   if (!timed || !timed.length) return events;
   const perLine = computePerLine(cap);
@@ -306,7 +316,7 @@ function emitEvents(timed, cap, { hasReal, off, dur }) {
       if (b - a < 0.05) continue;
       const hot = hi.markHot([w.word])[0];
       const colorTag = hot ? `\\c${assColor(hlColor)}\\b1` : '';
-      events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},Default,,0,0,0,,{\\an5\\move(${CX},${CY - 240},${CX},${CY},0,160)\\fscx${BIG}\\fscy${BIG}\\fad(90,70)${colorTag}}${w.word}{\\r}`);
+      events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},${styleName},,0,0,0,,{\\an5\\move(${CX},${CY - 240},${CX},${CY},0,160)\\fscx${BIG}\\fscy${BIG}\\fad(90,70)${colorTag}}${w.word}{\\r}`);
     }
     return events;
   }
@@ -332,7 +342,7 @@ function emitEvents(timed, cap, { hasReal, off, dur }) {
           .join('\\N');
         const col = assColor(cap.color, 0);
         const pre = `\\1a&H00&\\2a&H96&\\1c${col}\\2c${col}\\fad(120,60)`;
-        events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},Default,,0,0,0,,{${pre}}${body}`);
+        events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},${styleName},,0,0,0,,{${pre}}${body}`);
       }
     } else if (accumMode) {
       // Palavra a palavra (palavra/pop/bounce/slide): acumula na linha; a palavra nova
@@ -348,10 +358,11 @@ function emitEvents(timed, cap, { hasReal, off, dur }) {
             // Palavra atual: efeito de entrada (+ destaque, se for palavra/frase-chave).
             ? `{${hot[i] ? hi.tag : ''}${activeWordTag(cap.animation, wordScale)}}${w.word}{\\r}`
             : (hot[idx] ? hi.wrap(w.word) : w.word)));
-          const text = hi.breakLine
+          // maxLines=1 força linha ÚNICA (ignora a quebra por destaque).
+          const text = (hi.breakLine && maxLines > 1)
             ? pieces.reduce((acc, piece, idx) => (idx === 0 ? piece : `${acc}${hot[idx] !== hot[idx - 1] ? '\\N' : ' '}${piece}`), '')
             : pieces.join(' ');
-          events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},Default,,0,0,0,,${text}`);
+          events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},${styleName},,0,0,0,,${text}`);
         }
       }
     } else {
@@ -360,7 +371,7 @@ function emitEvents(timed, cap, { hasReal, off, dur }) {
         const a = clamp(chunk.words[0].start + off);
         const b = clamp(chunk.words[chunk.words.length - 1].end + off);
         if (b - a < 0.05) continue;
-        events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},Default,,0,0,0,,${intro}${chunk.text}`);
+        events.push(`Dialogue: 0,${assTime(a)},${assTime(b)},${styleName},,0,0,0,,${intro}${chunk.text}`);
       }
     }
   }
@@ -374,6 +385,7 @@ function mergeTrackCap(cap, tr) {
     animation: (tr.animation && CAPTION_ANIMS.includes(tr.animation)) ? tr.animation : cap.animation,
     wordScale: Number(tr.wordScale) > 0 ? Number(tr.wordScale) : cap.wordScale,
     color: (typeof tr.color === 'string' && tr.color) ? tr.color : cap.color,
+    fontFamily: (typeof tr.fontFamily === 'string' && tr.fontFamily.trim()) ? tr.fontFamily.trim() : cap.fontFamily,
   };
 }
 
@@ -388,6 +400,7 @@ function normalizeCaptionTracks(captionPlan, windowStart, dur) {
       animation: t.animation,
       wordScale: t.wordScale,
       color: t.color,
+      fontFamily: t.fontFamily,
     }))
     .filter((t) => Number.isFinite(t.start) && Number.isFinite(t.end) && t.end > t.start);
   if (!list.length) return [];
@@ -414,18 +427,33 @@ function buildAss(segments, rawPlan, windowStart, windowEnd, fallbackText, words
   const { timed, hasReal } = collectTimed(segments, words, cap, windowStart, windowEnd);
   const hi = makeHighlighter(cap);
   let events = [];
+  const extraStyles = []; // estilos por trecho (fonte/cor diferentes da base)
 
   if (timed.length) {
     const tracks = normalizeCaptionTracks(captionPlan, windowStart, dur);
     if (tracks.length) {
-      // Timeline: cada trecho recebe seu estilo/animação (por midpoint da palavra).
+      // Timeline: cada trecho recebe seu estilo/animação/FONTE/COR (por midpoint da palavra).
+      const styleMap = new Map(); // "font|color" -> nome do estilo
       tracks.forEach((tr, idx) => {
         const isLast = idx === tracks.length - 1;
+        const merged = mergeTrackCap(cap, tr);
+        let styleName = 'Default';
+        if (merged.fontFamily !== cap.fontFamily || merged.color !== cap.color) {
+          const key = `${merged.fontFamily}|${merged.color}`;
+          if (!styleMap.has(key)) {
+            const name = `C${styleMap.size + 1}`;
+            styleMap.set(key, name);
+            extraStyles.push({ name, fontFamily: merged.fontFamily, color: merged.color });
+          }
+          styleName = styleMap.get(key);
+        }
         const trTimed = timed.filter((w) => {
           const mid = (w.start + w.end) / 2;
           return mid >= tr.start && (isLast ? mid <= tr.end : mid < tr.end);
         });
-        events = events.concat(emitEvents(trTimed, mergeTrackCap(cap, tr), { hasReal, off, dur }));
+        events = events.concat(emitEvents(trTimed, merged, {
+          hasReal, off, dur, styleName,
+        }));
       });
     } else {
       events = emitEvents(timed, cap, { hasReal, off, dur });
@@ -443,7 +471,7 @@ function buildAss(segments, rawPlan, windowStart, windowEnd, fallbackText, words
   // BOM UTF-8 no início: garante leitura correta de acentos pelo FFmpeg/libass.
   const BOM = String.fromCharCode(0xFEFF);
   return {
-    content: `${BOM}${buildStyleHeader(cap).concat(events).join('\n')}\n`,
+    content: `${BOM}${buildStyleHeader(cap, extraStyles).concat(events).join('\n')}\n`,
     hasEvents: events.length > 0,
   };
 }

@@ -35,12 +35,16 @@ import StopCircleIcon from '@mui/icons-material/StopCircle';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import ScheduleIcon from '@mui/icons-material/Schedule';
 import ContentCutIcon from '@mui/icons-material/ContentCut';
+import Collapse from '@mui/material/Collapse';
+import Link from '@mui/material/Link';
+import TuneIcon from '@mui/icons-material/Tune';
 import { PageHero, EmptyState, SECTION } from 'dan-components/ui/PageKit';
 import {
   suggestClips, fetchClips, approveClip, discardClip, deleteClip,
   renderClip, cancelRenderClip, downloadClipFile,
-  startAutoProduce, fetchAutoProduceStatus,
+  startAutoProduce, fetchAutoProduceStatus, fetchVideoSettings,
 } from '../../../utils/youtubeClient';
+import ProductionRulesForm, { EMPTY_RULES } from './ProductionRulesForm';
 
 const CLIP_STATUS = {
   suggested: { label: 'Sugerido', color: 'default' },
@@ -82,6 +86,8 @@ function ClipsPage() {
   const [autoOpen, setAutoOpen] = useState(false);
   const [autoCount, setAutoCount] = useState(5);
   const [autoRender, setAutoRender] = useState(true);
+  const [autoRules, setAutoRules] = useState(EMPTY_RULES); // regras de produção deste run
+  const [showRules, setShowRules] = useState(false);
   const [auto, setAuto] = useState(null); // { status, phase, total, done, warnings, error }
   const [starting, setStarting] = useState(false);
   const running = !!(auto && auto.status === 'running');
@@ -157,10 +163,22 @@ function ClipsPage() {
     return () => clearInterval(t);
   }, [running, videoId, load]);
 
+  // Ao abrir o diálogo, semeia as regras com o PADRÃO do contrato (o usuário ajusta só o run).
+  useEffect(() => {
+    if (!autoOpen) return;
+    fetchVideoSettings().then((s) => {
+      if (s && s.productionRules) {
+        setAutoRules(s.productionRules);
+        if (s.productionRules.clips && s.productionRules.clips.count) setAutoCount(s.productionRules.clips.count);
+      }
+    }).catch(() => {});
+  }, [autoOpen]);
+
   const startAuto = async () => {
     setStarting(true);
     try {
-      const job = await startAutoProduce(videoId, { count: autoCount, render: autoRender });
+      const rules = { ...autoRules, clips: { ...autoRules.clips, count: autoCount } };
+      const job = await startAutoProduce(videoId, { count: autoCount, render: autoRender, rules });
       setAuto(job);
       setAutoOpen(false);
       notify('Produção automática iniciada — acompanhe o progresso aqui.', 'success');
@@ -487,13 +505,13 @@ function ClipsPage() {
         </Grid>
       )}
 
-      <Dialog open={autoOpen} onClose={() => setAutoOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog open={autoOpen} onClose={() => setAutoOpen(false)} maxWidth={showRules ? 'sm' : 'xs'} fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>Produção automática (IA)</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
             A IA analisa o vídeo, escolhe os melhores momentos e monta recortes
             <strong> completos</strong> — enquadramento, legenda animada, palavras de destaque e capa — e já aprova.
-            Você só revisa (e ajusta o que quiser no editor).
+            As <strong>Regras de produção</strong> abaixo controlam o estilo e os elementos.
           </Typography>
           <TextField
             select
@@ -503,7 +521,7 @@ function ClipsPage() {
             onChange={(e) => setAutoCount(Number(e.target.value))}
             sx={{ mb: 2 }}
           >
-            {[3, 5, 8].map((n) => <MenuItem key={n} value={n}>{`${n} recortes`}</MenuItem>)}
+            {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <MenuItem key={n} value={n}>{`${n} recortes`}</MenuItem>)}
           </TextField>
           <FormControlLabel
             control={<Switch checked={autoRender} onChange={(e) => setAutoRender(e.target.checked)} />}
@@ -513,6 +531,28 @@ function ClipsPage() {
             O render usa bastante CPU e roda em fila (um por vez). Sem marcar, os recortes ficam
             prontos para revisar e você renderiza quando quiser.
           </Typography>
+          <Box sx={{ mt: 2 }}>
+            <Link
+              component="button"
+              type="button"
+              underline="hover"
+              onClick={() => setShowRules((v) => !v)}
+              sx={{
+                display: 'inline-flex', alignItems: 'center', gap: 0.5, fontWeight: 700,
+              }}
+            >
+              <TuneIcon sx={{ fontSize: 18 }} />
+              {showRules ? 'Ocultar regras de produção' : 'Regras de produção (estilo, elementos)'}
+            </Link>
+            <Collapse in={showRules}>
+              <Box sx={{ mt: 2 }}>
+                <ProductionRulesForm rules={autoRules} onChange={setAutoRules} />
+                <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mt: 1.5 }}>
+                  Estas regras ficam salvas para <strong>este vídeo</strong>. Para mudar o padrão de todos, use a página de configurações.
+                </Typography>
+              </Box>
+            </Collapse>
+          </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setAutoOpen(false)} color="inherit">Cancelar</Button>

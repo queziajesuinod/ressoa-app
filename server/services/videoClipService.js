@@ -1,6 +1,7 @@
 const suggestion = require('./videoClipSuggestionService');
 const videoSettings = require('./videoSettingsService');
 const clipStorage = require('./clipStorageService');
+const clipStyle = require('./videoClipStyleService');
 
 // Persistencia/orquestracao dos RECORTES (Fase 9). Todas as funcoes recebem `models`
 // (ligados ao schema do contrato). A geracao em si vive no videoClipSuggestionService.
@@ -84,6 +85,18 @@ async function createClip(models, youtubeVideoId, patch = {}) {
     attributes: ['position'],
   });
   const position = (last ? Number(last.position) || 0 : -1) + 1;
+
+  // Semeia o estilo do recorte com as REGRAS DE PRODUÇÃO (Fase 27): recortes manuais também
+  // seguem a identidade fixada (fonte/cor/posição/fundo/motor/texto-atrás). Só grava se houver
+  // algum campo fixado — senão deixa null (usa o default na hora de editar/renderizar).
+  let stylePlan;
+  try {
+    const rules = await videoSettings.resolveProductionRules(models, video);
+    const sr = rules.style;
+    const hasFixed = !!(sr.fontFamily || sr.color || sr.position || sr.maxLines || sr.captionEngine || sr.background || sr.textBehindSubject !== null);
+    if (hasFixed) stylePlan = clipStyle.normalizeStyle(clipStyle.applyRules(clipStyle.DEFAULT_STYLE, sr));
+  } catch (_) { /* sem regras → estilo default */ }
+
   const clip = await models.VideoClip.create({
     youtubeVideoId,
     position,
@@ -93,6 +106,7 @@ async function createClip(models, youtubeVideoId, patch = {}) {
     caption: patch.caption ? String(patch.caption).trim() : null,
     reason: patch.reason ? String(patch.reason).trim() : null,
     status: patch.status === 'suggested' ? 'suggested' : 'approved',
+    ...(stylePlan ? { stylePlan } : {}),
   });
   await video.update({ clipsRequested: true });
   return clip;

@@ -170,6 +170,23 @@ function getEffectiveStyle(clip) {
   return normalizeStyle(clip && clip.stylePlan ? clip.stylePlan : null);
 }
 
+// Aplica os campos FIXOS das REGRAS DE ESTILO (Fase 27) sobre um plano: cada campo não-null
+// sobrescreve (fonte/cor/posição/fundo/motor/texto-atrás). Retorna plano cru (o chamador
+// normaliza/salva). null nas regras = "não mexe" (IA/base decide).
+function applyRules(plan, sr) {
+  if (!sr) return plan;
+  const cap = { ...(plan.caption || {}) };
+  if (sr.fontFamily) cap.fontFamily = sr.fontFamily;
+  if (sr.color) cap.color = sr.color;
+  if (sr.position) cap.position = sr.position;
+  if (sr.maxLines) cap.maxLines = sr.maxLines;
+  if (sr.background) cap.background = { ...(cap.background || {}), ...sr.background };
+  const out = { ...plan, caption: cap };
+  if (sr.captionEngine) out.captionEngine = sr.captionEngine;
+  if (sr.textBehindSubject !== null && sr.textBehindSubject !== undefined) out.textBehindSubject = sr.textBehindSubject;
+  return out;
+}
+
 // Persiste o plano de estilo (normalizado) no clip.
 async function setStyle(models, clipId, rawPlan) {
   const clip = await models.VideoClip.findByPk(clipId);
@@ -360,6 +377,7 @@ module.exports = {
   ANIMATIONS,
   normalizeStyle,
   getEffectiveStyle,
+  applyRules,
   resolveEngine,
   setStyle,
   suggestStyle,

@@ -7,10 +7,13 @@ import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import CircularProgress from '@mui/material/CircularProgress';
+import LinearProgress from '@mui/material/LinearProgress';
 import CropFreeIcon from '@mui/icons-material/CropFree';
 import PlayCircleOutlineIcon from '@mui/icons-material/PlayCircleOutline';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
-import { previewClipFrames, previewClipVideo, fetchClipPreviewBlobUrl } from '../../../utils/youtubeClient';
+import {
+  previewClipFrames, previewClipVideo, fetchClipPreviewBlobUrl, fetchClipPreviewProgress,
+} from '../../../utils/youtubeClient';
 
 function hexToRgba(hex, opacity) {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
@@ -32,6 +35,7 @@ function ClipPreview({
   const [videoUrl, setVideoUrl] = useState(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoInfo, setVideoInfo] = useState(null);
+  const [prog, setProg] = useState(null); // { pct, phase } durante a geração da prévia
 
   const clipId = clip && clip.id;
   const win = { start: windowStart, end: windowEnd };
@@ -45,6 +49,20 @@ function ClipPreview({
 
   useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
 
+  // Enquanto a prévia é gerada (pode demorar no recorte inteiro), consulta o progresso.
+  useEffect(() => {
+    if (!videoLoading) { setProg(null); return undefined; }
+    let alive = true;
+    const poll = () => {
+      fetchClipPreviewProgress(clipId).then((p) => {
+        if (alive && p && !p.idle) setProg({ pct: p.pct, phase: p.phase });
+      }).catch(() => {});
+    };
+    poll();
+    const t = setInterval(poll, 700);
+    return () => { alive = false; clearInterval(t); };
+  }, [videoLoading, clipId]);
+
   const doFrame = useCallback(async () => {
     if (!clipId) return;
     setPreviewing(true); setPreviewError(null);
@@ -55,25 +73,27 @@ function ClipPreview({
     } catch (err) { setPreviewImg(null); setPreviewError(err.message); } finally { setPreviewing(false); }
   }, [clipId, plan, windowStart, windowEnd]);
 
-  // "Reproduzir": prévia RÁPIDA, sempre libass (aproxima as animações), janela normal.
+  // "Reproduzir": prévia RÁPIDA, sempre libass (aproxima as animações), RECORTE INTEIRO.
   const doVideo = useCallback(async () => {
     if (!clipId) return;
+    const fullSecs = Math.max(1, Math.ceil(Number(windowEnd) - Number(windowStart)));
     setVideoLoading(true); setPreviewError(null);
     try {
-      const info = await previewClipVideo(clipId, plan, win, { engine: 'libass' });
+      const info = await previewClipVideo(clipId, plan, win, { engine: 'libass', maxSeconds: fullSecs });
       setVideoInfo(info);
       const url = await fetchClipPreviewBlobUrl(clipId);
       setVideoUrl((old) => { if (old) URL.revokeObjectURL(old); return url; });
     } catch (err) { setPreviewError(err.message); } finally { setVideoLoading(false); }
   }, [clipId, plan, windowStart, windowEnd]);
 
-  // "Prévia real (~6s)": usa o MOTOR do recorte (pode ser Remotion) num trecho curto —
-  // mostra exatamente como o render final vai ficar, sem esperar minutos.
+  // "Prévia real (recorte inteiro)": usa o MOTOR do recorte (pode ser Remotion) no RECORTE
+  // TODO — mostra exatamente como o render final vai ficar. Mais lenta (renderiza tudo).
   const doRealVideo = useCallback(async () => {
     if (!clipId) return;
+    const fullSecs = Math.max(1, Math.ceil(Number(windowEnd) - Number(windowStart)));
     setVideoLoading(true); setPreviewError(null);
     try {
-      const info = await previewClipVideo(clipId, plan, win, { maxSeconds: 6, real: true });
+      const info = await previewClipVideo(clipId, plan, win, { maxSeconds: fullSecs, real: true });
       setVideoInfo(info);
       const url = await fetchClipPreviewBlobUrl(clipId);
       setVideoUrl((old) => { if (old) URL.revokeObjectURL(old); return url; });
@@ -210,8 +230,17 @@ function ClipPreview({
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1, justifyContent: 'center' }}>
         <Button size="small" variant="outlined" startIcon={previewing ? <CircularProgress size={14} /> : <CropFreeIcon />} onClick={doFrame} disabled={previewing || videoLoading}>Ver frame</Button>
         <Button size="small" variant="contained" startIcon={videoLoading ? <CircularProgress size={14} color="inherit" /> : <PlayCircleOutlineIcon />} onClick={doVideo} disabled={videoLoading || previewing}>Reproduzir</Button>
-        <Button size="small" variant="outlined" color="secondary" startIcon={videoLoading ? <CircularProgress size={14} /> : <AutoFixHighIcon />} onClick={doRealVideo} disabled={videoLoading || previewing}>Prévia real (~6s)</Button>
+        <Button size="small" variant="outlined" color="secondary" startIcon={videoLoading ? <CircularProgress size={14} /> : <AutoFixHighIcon />} onClick={doRealVideo} disabled={videoLoading || previewing}>Prévia real (recorte inteiro)</Button>
       </Stack>
+      {videoLoading ? (
+        <Box sx={{ px: 0.5 }}>
+          <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+            <Typography variant="caption" color="textSecondary">{(prog && prog.phase) || 'Gerando prévia…'}</Typography>
+            <Typography variant="caption" color="textSecondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{prog ? `${prog.pct}%` : ''}</Typography>
+          </Stack>
+          <LinearProgress variant={prog ? 'determinate' : 'indeterminate'} value={prog ? prog.pct : undefined} sx={{ height: 6, borderRadius: 1 }} />
+        </Box>
+      ) : null}
       <Typography variant="caption" color="textSecondary" sx={{ textAlign: 'center' }}>
         {`Motor deste recorte: ${plan.captionEngine === 'remotion' ? 'Remotion (motion pro)' : plan.captionEngine === 'libass' ? 'libass' : 'padrão do servidor'}. `}
         {plan.textBehindSubject

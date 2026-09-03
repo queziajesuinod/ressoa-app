@@ -368,7 +368,7 @@ export const startAutoProduce = async (videoId, opts = {}) => {
   const res = await fetch(`${BASE}/videos/${videoId}/auto-produce`, {
     method: 'POST',
     headers: jsonHeaders(),
-    body: JSON.stringify({ count: opts.count, render: opts.render }),
+    body: JSON.stringify({ count: opts.count, render: opts.render, rules: opts.rules }),
   });
   return parseOrThrow(res, 'Falha ao iniciar a produção automática');
 };
@@ -473,6 +473,12 @@ export const previewClipVideo = async (clipId, plan, win, opts = {}) => {
     }),
   });
   return parseOrThrow(res, 'Falha ao gerar prévia em vídeo');
+};
+
+// Progresso da geração da prévia (poll enquanto compõe). { pct, phase, idle? }.
+export const fetchClipPreviewProgress = async (clipId) => {
+  const res = await fetch(`${BASE}/clips/${clipId}/preview-video/progress`, { headers: jsonHeaders() });
+  return parseOrThrow(res, 'Falha ao consultar o progresso da prévia');
 };
 
 // Frame cru do vídeo-fonte (16:9) para o editor visual de recorte (arrastar o retângulo).
@@ -679,11 +685,11 @@ export const fetchVideoSettings = async () => {
   return parseOrThrow(res, 'Falha ao carregar configurações de análise');
 };
 
-export const updateVideoSettings = async (analysisInstructions) => {
+export const updateVideoSettings = async (analysisInstructions, productionRules) => {
   const res = await fetch(`${BASE}/video-settings`, {
     method: 'PUT',
     headers: jsonHeaders(),
-    body: JSON.stringify({ analysisInstructions }),
+    body: JSON.stringify({ analysisInstructions, productionRules }),
   });
   return parseOrThrow(res, 'Falha ao salvar configurações de análise');
 };

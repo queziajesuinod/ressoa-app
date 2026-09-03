@@ -40,6 +40,8 @@ module.exports = (sequelize) => {
       // Override das instrucoes de analise/resumo so para este video (Fase 8).
       // Tem prioridade sobre o padrao do contrato (VideoSettings.analysisInstructions).
       analysisInstructionsOverride: { type: DataTypes.TEXT, allowNull: true },
+      // Override das REGRAS DE PRODUCAO so para este video (Fase 27). Merge sobre o padrao.
+      productionRulesOverride: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
     },
     {
       sequelize,

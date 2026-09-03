@@ -11,6 +11,9 @@ module.exports = (sequelize) => {
       // Instrucoes padrao de "como analisar/resumir" o conteudo do contrato (dominio,
       // publico, tom). null = usa o default neutro do videoSummaryService.
       analysisInstructions: { type: DataTypes.TEXT, allowNull: true },
+      // REGRAS DE PRODUCAO (Fase 27): controles de COMO criar os recortes (estilo padrao,
+      // elementos on/off, duracao/quantidade). null = usa os defaults do codigo.
+      productionRules: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
     },
     {
       sequelize,

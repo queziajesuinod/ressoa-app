@@ -52,6 +52,7 @@ router.get('/clips/:clipId/highlight-suggestions', controller.sugerirDestaques);
 router.put('/clips/:clipId/style', controller.definirEstilo);
 router.post('/clips/:clipId/preview-frames', controller.previewFrames);
 router.post('/clips/:clipId/preview-video', controller.previewVideo);
+router.get('/clips/:clipId/preview-video/progress', controller.previewVideoProgress);
 router.get('/clips/:clipId/preview-video/file', controller.previewVideoFile);
 router.post('/clips/:clipId/source-frame', controller.sourceFrame);
 router.post('/clips/:clipId/detect-speaker', controller.detectSpeaker);

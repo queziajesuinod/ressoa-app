@@ -343,6 +343,16 @@ async function previewVideo(req, res) {
   }
 }
 
+// Progresso da geração da prévia (poll enquanto o vídeo está sendo composto).
+async function previewVideoProgress(req, res) {
+  try {
+    const p = videoClipPreviewService.getPreviewProgress(req.tenantSchema, req.params.clipId);
+    return res.status(200).json(p || { pct: 0, phase: null, idle: true });
+  } catch (err) {
+    return res.status(200).json({ pct: 0, phase: null, idle: true });
+  }
+}
+
 // Streama o arquivo da prévia em vídeo (com range para o <video>).
 async function previewVideoFile(req, res) {
   try {
@@ -413,10 +423,11 @@ async function autoProduzir(req, res) {
     if (!autoProduceService.hasProvider()) {
       return res.status(400).json({ message: 'Nenhum provedor de IA configurado para a produção automática.' });
     }
-    const { count, render } = req.body || {};
+    const { count, render, rules } = req.body || {};
     const job = autoProduceService.start(req.models, req.tenantSchema, req.params.videoId, {
-      count: Number(count) || 5,
+      count: Number(count) || undefined,
       render: render !== false,
+      rules: rules && typeof rules === 'object' ? rules : undefined,
     });
     return res.status(202).json(job);
   } catch (err) {
@@ -682,6 +693,7 @@ module.exports = {
   definirEstilo,
   previewFrames,
   previewVideo,
+  previewVideoProgress,
   previewVideoFile,
   sourceFrame,
   sourceVideoFile,

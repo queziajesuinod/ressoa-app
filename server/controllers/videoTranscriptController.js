@@ -444,6 +444,7 @@ async function buscarVideoSettings(req, res) {
     return res.status(200).json({
       analysisInstructions: settings.analysisInstructions || '',
       defaultInstructions: videoSummary.DEFAULT_INSTRUCTIONS,
+      productionRules: videoSettingsService.normalizeRules(settings.productionRules || videoSettingsService.DEFAULT_RULES),
     });
   } catch (err) {
     console.error('[videoSettings] buscar:', err.message);
@@ -455,10 +456,12 @@ async function atualizarVideoSettings(req, res) {
   try {
     const settings = await videoSettingsService.updateSettings(req.models, {
       analysisInstructions: req.body.analysisInstructions,
+      productionRules: req.body.productionRules,
     });
     return res.status(200).json({
       analysisInstructions: settings.analysisInstructions || '',
       defaultInstructions: videoSummary.DEFAULT_INSTRUCTIONS,
+      productionRules: videoSettingsService.normalizeRules(settings.productionRules || videoSettingsService.DEFAULT_RULES),
     });
   } catch (err) {
     console.error('[videoSettings] atualizar:', err.message);

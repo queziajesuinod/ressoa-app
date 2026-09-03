@@ -276,6 +276,24 @@ const TENANT_MIGRATIONS = [
       }
     },
   },
+  {
+    // REGRAS DE PRODUÇÃO (Fase 27): controles estruturados de COMO criar os recortes
+    // (estilo padrão, elementos on/off, duração/quantidade). Padrão do contrato + override
+    // por vídeo. JSONB (null = usa os defaults do código).
+    name: '0012-add-production-rules',
+    up: async (qi, DataTypes, schema) => {
+      await qi.addColumn(
+        { tableName: 'video_settings', schema },
+        'productionRules',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+      await qi.addColumn(
+        { tableName: 'youtube_videos', schema },
+        'productionRulesOverride',
+        { type: DataTypes.JSONB, allowNull: true, defaultValue: null }
+      );
+    },
+  },
 ];
 
 const META_TABLE = 'tenant_migrations_meta';

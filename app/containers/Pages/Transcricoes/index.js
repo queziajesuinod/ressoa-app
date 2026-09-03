@@ -34,6 +34,7 @@ import {
   fetchTranscripts, deleteTranscript, cancelTranscript,
   fetchVideoSettings, updateVideoSettings,
 } from '../../../utils/youtubeClient';
+import ProductionRulesForm, { EMPTY_RULES } from '../Videos/ProductionRulesForm';
 
 const STATUS_OPTIONS = [
   { value: '', label: 'Todos os status' },
@@ -63,6 +64,7 @@ function Transcricoes() {
   const [instrOpen, setInstrOpen] = useState(false);
   const [instructions, setInstructions] = useState('');
   const [instructionsPlaceholder, setInstructionsPlaceholder] = useState('');
+  const [rules, setRules] = useState(EMPTY_RULES);
   const [savingInstructions, setSavingInstructions] = useState(false);
 
   const notify = (msg, severity = 'success') => setSnack({ open: true, msg, severity });
@@ -86,6 +88,7 @@ function Transcricoes() {
       .then((data) => {
         setInstructions(data.analysisInstructions || '');
         setInstructionsPlaceholder(data.defaultInstructions || '');
+        if (data.productionRules) setRules(data.productionRules);
       })
       .catch(() => { /* silencioso: painel opcional */ });
   }, []);
@@ -100,9 +103,10 @@ function Transcricoes() {
   const handleSaveInstructions = async () => {
     setSavingInstructions(true);
     try {
-      const data = await updateVideoSettings(instructions);
+      const data = await updateVideoSettings(instructions, rules);
       setInstructions(data.analysisInstructions || '');
-      notify('Instruções de análise salvas.', 'success');
+      if (data.productionRules) setRules(data.productionRules);
+      notify('Instruções e regras de produção salvas.', 'success');
     } catch (err) {
       notify(err.message, 'error');
     } finally {
@@ -168,15 +172,16 @@ function Transcricoes() {
         >
           <TuneIcon fontSize="small" sx={{ color: 'text.secondary' }} />
           <Box sx={{ flex: 1 }}>
-            <Typography sx={{ fontWeight: 600 }}>Instruções de análise (padrão deste contrato)</Typography>
+            <Typography sx={{ fontWeight: 600 }}>Instruções e regras de produção (padrão deste contrato)</Typography>
             <Typography variant="caption" color="textSecondary">
-              Define como a IA resume e analisa os vídeos. Pode sobrescrever por vídeo.
+              Como a IA resume/analisa e como monta os recortes automáticos (estilo, elementos). Pode sobrescrever por vídeo.
             </Typography>
           </Box>
           <ExpandMoreIcon sx={{ transform: instrOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
         </Box>
         <Collapse in={instrOpen}>
           <Box sx={{ px: 2.5, pb: 2.5, pt: 0.5 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.5 }}>Instruções (domínio, público, tom, o que priorizar/evitar)</Typography>
             <TextField
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
@@ -186,9 +191,12 @@ function Transcricoes() {
               minRows={3}
               size="small"
             />
+            <Box sx={{ mt: 2.5, mb: 1 }}>
+              <ProductionRulesForm rules={rules} onChange={setRules} />
+            </Box>
             <Box sx={{ mt: 1.5, display: 'flex', justifyContent: 'flex-end' }}>
               <Button variant="contained" size="small" onClick={handleSaveInstructions} disabled={savingInstructions}>
-                {savingInstructions ? 'Salvando…' : 'Salvar instruções'}
+                {savingInstructions ? 'Salvando…' : 'Salvar instruções e regras'}
               </Button>
             </Box>
           </Box>
