@@ -11,9 +11,12 @@ const PLANS = Object.freeze({
 function createMemoryRepo() {
   const tokens = new Map();
   const activations = new Map();
+  const usage = [];
   return {
     tokens,
     activations,
+    usage,
+    recordUsage: async (row) => { usage.push({ ...row }); },
     withTransaction: (fn) => fn({}),
     findTokenByHashForUpdate: async (hash) => [...tokens.values()].find((t) => t.tokenHash === hash) || null,
     findTokenById: async (id) => tokens.get(id) || null,

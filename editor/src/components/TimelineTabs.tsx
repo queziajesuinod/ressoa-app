@@ -1,14 +1,17 @@
-import { CopyPlus, Pencil, Plus } from "lucide-react";
+import { CopyPlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { canDeleteTimeline } from "../ressoa/timelineDelete"; // RESSOA
 import { useState } from "react";
 import { MAX_PROJECT_TIMELINES, MAX_TIMELINE_NAME, projectTimelineLabels } from "../core/projectTimelines";
 import type { Project } from "../core/types";
 import { useUITranslation } from "../i18n";
 
-export default function TimelineTabs({ project, onOpen, onCreate, onRename }: {
+export default function TimelineTabs({ project, onOpen, onCreate, onRename, onDelete }: {
   project: Project;
   onOpen: (id: string) => void;
   onCreate: (name: string, defaultName: string, duplicate: boolean) => void;
   onRename: (name: string) => void;
+  /** RESSOA: excluir o timeline aberto. */
+  onDelete?: () => void;
 }) {
   const ui = useUITranslation();
   const [name, setName] = useState<string | null>(null);
@@ -39,6 +42,12 @@ export default function TimelineTabs({ project, onOpen, onCreate, onRename }: {
       </button>
       <button aria-label={ui("重命名时间线", "Rename timeline")} title={ui("重命名时间线", "Rename timeline")}
         onClick={() => setName(active.name)}><Pencil size={13} /></button>
+      {/* RESSOA: excluir o timeline aberto (com confirmação; Ctrl+Z desfaz) */}
+      {onDelete && <button aria-label="Excluir timeline" title={canDeleteTimeline(project) ? "Excluir este timeline" : "O projeto precisa de pelo menos um timeline"}
+        disabled={!canDeleteTimeline(project)}
+        onClick={() => { if (window.confirm(`Excluir o timeline "${active.name}"? Dá para desfazer com Ctrl+Z.`)) onDelete(); }}>
+        <Trash2 size={13} />
+      </button>}
     </> : <form onSubmit={event => { event.preventDefault(); onRename(name); setName(null); }}>
       <input autoFocus aria-label={ui("时间线名称", "Timeline name")} value={name} maxLength={MAX_TIMELINE_NAME}
         onChange={event => setName(event.target.value)}

@@ -50,7 +50,8 @@ export interface DownloadOptions {
 /** Argumentos do yt-dlp. A URL vai depois de "--" para nunca ser lida como opção. */
 export function buildDownloadArgs(opts: DownloadOptions): string[] {
   if (!isHttpUrl(opts.url)) throw new Error("Informe um link válido do vídeo (ex.: https://youtube.com/watch?v=...).");
-  const sort = opts.maxHeight > 0 ? `res:${opts.maxHeight},fps,br` : "res,fps,br";
+  // H.264 primeiro (na mesma resolução): toca liso no editor; VP9/AV1 só quando não houver H.264 (ex.: 4K).
+  const sort = opts.maxHeight > 0 ? `res:${opts.maxHeight},vcodec:h264,fps,br` : "res,vcodec:h264,fps,br";
   return [
     "--ignore-config",
     "--no-plugin-dirs", // não carrega código de plugin de pastas do usuário

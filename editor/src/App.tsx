@@ -15,6 +15,7 @@ import {
   CloudOff,
   Download,
   FilePlus2,
+  Captions,
   FolderOpen,
   Info,
   Keyboard,
@@ -66,6 +67,10 @@ import AssistantPanel from "./components/AssistantPanel";
 import AssetLibrary from "./components/AssetLibrary";
 import { RESSOA_CODEX_AGENT_ENABLED } from "./ressoa/flags"; // RESSOA
 import YoutubeDialog from "./ressoa/YoutubeDialog"; // RESSOA: baixar do YouTube
+import { buildCutsProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA (Fase 2b)
+import { recaptionTimeline, timelineVideoPath } from "./ressoa/cuts/recaption"; // RESSOA (Fase 2b)
+import { appendCutsToProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA: "Mais cortes"
+import { MoreCutsDialog } from "./ressoa/cuts/MoreCutsDialog"; // RESSOA: "Mais cortes"
 import type { BuiltinAsset } from "./core/builtinAssets";
 import MediaLibrary from "./components/MediaLibrary";
 import SourcePreview from "./components/SourcePreview";
@@ -521,6 +526,7 @@ export default function App() {
   const previewProxies = usePreviewProxies(s.project);
   const [speechMode, setSpeechMode] = useState<"asr" | "tts" | null>(null);
   const [youtubeOpen, setYoutubeOpen] = useState(false); // RESSOA
+  const [moreCutsAsset, setMoreCutsAsset] = useState<MediaAsset | null>(null); // RESSOA: "Mais cortes"
   // RESSOA: agente Codex desligado — o painel nunca abre e o botão some (ver src/ressoa/flags.ts).
   const assistantOpen = RESSOA_CODEX_AGENT_ENABLED && s.agentOpen;
   const setAssistantOpen = s.setAgentOpen;
@@ -1208,7 +1214,26 @@ export default function App() {
         <div className="titlebar-actions">
           {RESSOA_CODEX_AGENT_ENABLED && <button aria-label={t("toolbar.assistant.aria")} aria-pressed={assistantOpen} disabled={!window.editorAPI} className={assistantOpen ? "active" : ""} onClick={() => setAssistantOpen(!assistantOpen)}><Sparkles size={15} />{t("toolbar.assistant")}</button>}
           {/* RESSOA: baixar vídeo do YouTube direto para a biblioteca do projeto */}
-          {window.ressoaAPI && <button className="ressoa-youtube-button" title="Baixar vídeo do YouTube e importar no projeto" onClick={() => setYoutubeOpen(true)}><Download size={15} />YouTube</button>}
+          {/* RESSOA: refaz a legenda do timeline aberto (depois de estender/encurtar um corte à mão) */}
+          {window.ressoaAPI && <button title="Refazer a legenda deste timeline a partir da transcrição (use depois de estender ou encurtar um corte)"
+            onClick={() => void safe(async () => {
+              const videoPath = timelineVideoPath(s.project);
+              if (!videoPath) { notify("Este timeline não tem vídeo para legendar."); return; }
+              const transcript = await window.ressoaAPI!.loadTranscript(videoPath);
+              if (!transcript) { notify("Este vídeo ainda não foi transcrito. Use \"Cortes\" para gerar a transcrição."); return; }
+              if (!window.confirm("Refazer a legenda deste timeline a partir da transcrição? A legenda atual deste timeline será substituída (Ctrl+Z desfaz).")) return;
+              s.updateProject(recaptionTimeline(s.project, transcript));
+              notify("Legenda refeita para os trechos que estão no timeline.");
+            })}><Captions size={15} />Legendar</button>}
+          {/* RESSOA: outros cortes do mesmo vídeo, sem repetir os já sugeridos */}
+          {window.ressoaAPI && <button title="Pedir outros cortes deste vídeo à IA, sem repetir os que ela já sugeriu"
+            onClick={() => {
+              const videoPath = timelineVideoPath(s.project);
+              const asset = videoPath ? s.project.assets.find((a) => a.path === videoPath && a.kind === "video") : undefined;
+              if (!asset) { notify("Abra um timeline com o vídeo para pedir mais cortes."); return; }
+              setMoreCutsAsset(asset);
+            }}><Sparkles size={15} />Mais cortes</button>}
+          {window.ressoaAPI && <button className="ressoa-youtube-button" title="Baixar do YouTube e gerar cortes automáticos (também de vídeos do computador ou do projeto)" onClick={() => setYoutubeOpen(true)}><Download size={15} />Cortes</button>}
           <span className="offline-pill">
             <CloudOff size={12} />
             {t("toolbar.offline")}
@@ -1413,6 +1438,7 @@ export default function App() {
             onOpen={s.openTimeline}
             onCreate={(name, defaultName, duplicate) => void safe(() => s.createTimeline(name, defaultName, duplicate))}
             onRename={s.renameTimeline}
+            onDelete={s.deleteTimeline} // RESSOA
           />
           <Timeline
             project={s.project}
@@ -1498,7 +1524,43 @@ export default function App() {
       )}
       {speechMode && <SpeechDialog mode={speechMode} onClose={() => setSpeechMode(null)} />}
       {/* RESSOA: o arquivo baixado entra pelo mesmo fluxo de importação do ReaCut */}
-      {youtubeOpen && <YoutubeDialog onClose={() => setYoutubeOpen(false)} onDownloaded={(result) => importMedia([result.filepath])} />}
+      {moreCutsAsset && <MoreCutsDialog
+        videoName={moreCutsAsset.name}
+        defaultCount={(() => { try { return Number(JSON.parse(localStorage.getItem("ressoa.youtube") || "{}").count) || 5; } catch { return 5; } })()}
+        onClose={() => setMoreCutsAsset(null)}
+        onCancel={() => void window.ressoaAPI?.cancelCuts()}
+        onRun={async (count) => {
+          const result = await window.ressoaAPI!.moreCuts({ filepath: moreCutsAsset.path, count });
+          const { project, added } = appendCutsToProject(useEditorStore.getState().project, {
+            asset: moreCutsAsset, cuts: result.cuts, words: result.words, speech: result.speech,
+          });
+          if (!added) throw new Error("A IA não encontrou outros trechos bons neste vídeo além dos que já sugeriu.");
+          useEditorStore.getState().updateProject(project);
+          notify(added < count
+            ? `${added} de ${count} cortes novos — a IA não achou mais trechos diferentes.`
+            : `${added} cortes novos adicionados antes do vídeo completo.`);
+        }}
+      />}
+      {youtubeOpen && <YoutubeDialog
+        onClose={() => setYoutubeOpen(false)}
+        onDownloaded={(result) => importMedia([result.filepath])}
+        confirmNewProject={confirmReplace}
+        projectVideos={s.project.assets.filter((a) => a.kind === "video" && !a.missing)}
+        importVideo={async () => {
+          const assets = await window.editorAPI!.importMedia();
+          return assets.find((a) => a.kind === "video") ?? null;
+        }}
+        onCutsReady={async ({ source, cuts, videoType, requested }) => {
+          // RESSOA (Fase 2b): projeto novo com 1 timeline por corte (vídeo baixado, do computador ou do projeto).
+          const asset = source.asset ?? (await window.editorAPI!.importMedia([source.filepath]))[0];
+          if (!asset) throw new Error("Não consegui importar o vídeo.");
+          s.setProject(buildCutsProject({ asset, cuts: cuts.cuts, words: cuts.words, speech: cuts.speech, videoType, projectName: source.title }));
+          const made = cuts.cuts.length;
+          notify(made < requested
+            ? `${made} de ${requested} cortes prontos — a IA não achou mais trechos bons neste vídeo.`
+            : `${made} cortes prontos. Troque de corte pelas abas de timeline.`);
+        }}
+      />}
       {(modal === "normalize" || modal === "duck") && <AudioMixDialog mode={modal} onClose={() => setModal(null)} />}
       {(modal === "reverse" || modal === "freeze") && <DerivativeDialog mode={modal} onClose={() => setModal(null)} />}
       {modal === "templates" && <TemplateDialog onClose={() => setModal(null)} onCreate={(base, replaced) => {

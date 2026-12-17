@@ -20,6 +20,7 @@ import {
 } from "../core/model";
 import { linkedIds, moveLinked, speedLinked, slipLinked, placeAsset, trimLinked, splitLinked, unlinkClips, type PlacementMode } from "../core/timelineEdits";
 import { activateTimeline, addProjectTimeline, projectUsesAsset, renameProjectTimeline } from "../core/projectTimelines";
+import { deleteActiveTimeline } from "../ressoa/timelineDelete"; // RESSOA
 import type { Subtitle } from "../core/subtitles";
 
 export interface AgentEditPlan {
@@ -84,6 +85,8 @@ interface EditorState {
   openTimeline: (id: string) => void;
   createTimeline: (name: string, defaultName: string, duplicate: boolean) => void;
   renameTimeline: (name: string) => void;
+  /** RESSOA: exclui o timeline aberto (com desfazer). */
+  deleteTimeline: () => void;
   addAssets: (assets: MediaAsset[]) => void;
   addBackgroundMusic: (asset: MediaAsset) => void;
   removeAsset: (assetId: string) => void;
@@ -330,6 +333,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ selectedIds: [], playhead: 0, playing: false });
   },
   renameTimeline: (name) => get().commit(renameProjectTimeline(get().project, name)),
+  // RESSOA: excluir timeline (o ReaCut não tinha). Vai para o histórico: Ctrl+Z desfaz.
+  deleteTimeline: () => {
+    const state = get();
+    const next = deleteActiveTimeline(state.project);
+    if (next === state.project) return;
+    state.endTransaction();
+    state.commit(validateProject(next));
+    set({ selectedIds: [], playhead: 0, playing: false });
+  },
   addAssets: (assets) => {
     const p = get().project,
       paths = new Set(p.assets.map((a) => a.path)),

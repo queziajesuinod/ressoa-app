@@ -2,6 +2,8 @@ import { createOnlineMusic } from "./onlineMusic";
 import { createUpdateService } from "./updateCheck";
 import { createAppLicense, type LicenseState } from "./ressoa/license"; // RESSOA
 import { registerYoutubeIPC } from "./ressoa/youtube"; // RESSOA
+import { registerCutsIPC } from "./ressoa/cuts"; // RESSOA
+import { apiBaseUrl as ressoaApiBaseUrl } from "./ressoa/config"; // RESSOA
 import { listTemplates, libraryTemplate, readTemplate, writeTemplate } from "./projectTemplates";
 import { validateTemplate } from "../src/core/projectTemplates";
 import { TEMPLATE_EXAMPLES, buildTemplateExample } from "../src/core/templateExamples";
@@ -444,6 +446,7 @@ const ressoaLicense = createAppLicense((state: LicenseState) => {
 });
 const LICENSE_FREE_CHANNELS = new Set(["set-ui-language"]);
 let ressoaYoutube: ReturnType<typeof registerYoutubeIPC> | null = null;
+let ressoaCuts: ReturnType<typeof registerCutsIPC> | null = null;
 const NEEDS_LICENSE = "Ative o Ressoa com o seu token de acesso para usar esta função.";
 
 function isMainWindowCall(event: Electron.IpcMainInvokeEvent) {
@@ -595,6 +598,7 @@ function registerIPC() {
   handle("cancel-audio-analysis", (id: string) => {
     if (audioAnalysisJob?.id === id) audioAnalysisJob.controller.abort();
   });
+  const keepGenerating = new AbortController(); // nunca abortado: o app fecha os ffmpeg ao sair
   handle("prepare-preview-proxies", async (id: string, paths: string[]) => {
     if (typeof id !== "string" || !/^[a-f\d-]{36}$/i.test(id) ||
         !Array.isArray(paths) || paths.length > 10_000 ||
@@ -608,7 +612,9 @@ function registerIPC() {
       for (const file of new Set(paths)) {
         if (signal.aborted) return;
         let url: string | undefined, failed = false;
-        try { url = await performancePreviewProxy(file, cacheDir(), signal); }
+        // RESSOA: cancelar só para de ESPERAR — a geração continua até o fim (um proxy de vídeo
+        // de 2 h leva ~20 min; recomeçar do zero a cada troca de projeto/botão nunca terminava).
+        try { url = await performancePreviewProxy(file, cacheDir(), keepGenerating.signal); }
         catch { failed = true; }
         if (signal.aborted) return;
         authorizeCachedMedia(url);
@@ -1337,6 +1343,21 @@ void app.whenReady().then(async () => {
   void ressoaLicense.init().catch((err) => console.error("[ressoa] falha ao carregar a licença:", err));
   ressoaYoutube = registerYoutubeIPC({ handle, getWindow: () => window }); // RESSOA: download do YouTube
   ressoaYoutube.startBackgroundUpdate();
+  // RESSOA (Fase 2b): cortes automáticos (transcrição + escolha dos trechos pelo servidor)
+  ressoaCuts = registerCutsIPC({
+    handle,
+    getWindow: () => window,
+    credentials: () => ressoaLicense.credentials(),
+    apiBaseUrl: ressoaApiBaseUrl,
+    // Vídeo baixado pelo Ressoa OU já autorizado pelo editor (importado, aberto no projeto, escolhido no diálogo)
+    transcriptsDir: () => path.join(app.getPath("userData"), "transcripts"),
+    warmPreview: (file: string) => {
+      void performancePreviewProxy(file, cacheDir(), new AbortController().signal)
+        .catch((err: unknown) => console.error("[ressoa] proxy do preview:", err instanceof Error ? err.message : err));
+    },
+    isAllowedFile: (file: unknown): file is string =>
+      typeof file === "string" && path.isAbsolute(file) && (allowedMedia.has(path.resolve(file)) || !!ressoaYoutube?.isDownloadedFile(file)),
+  });
   uiLanguage = app.getLocale().toLowerCase().startsWith("zh") ? "zh-CN" : "en";
   updateApplicationMenu();
   createWindow();
@@ -1364,6 +1385,7 @@ app.on("before-quit", (event) => {
     cancelAllExports(),
     Promise.resolve(ressoaLicense.stop()), // RESSOA
     Promise.resolve(ressoaYoutube?.cancelActive()), // RESSOA: não deixa yt-dlp/ffmpeg órfãos
+    Promise.resolve(ressoaCuts?.cancelActive()), // RESSOA
     cancelDerivatives(),
     cancelAllSpeech(),
     speechSettingsWrites.catch(() => {}),

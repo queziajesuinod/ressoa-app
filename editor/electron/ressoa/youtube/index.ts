@@ -42,8 +42,13 @@ function parseRequest(input: unknown): { url: string; maxHeight: number; cookies
 
 const finiteOrNull = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : null);
 
+const samePath = (a: string, b: string) => (process.platform === "win32"
+  ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+  : path.resolve(a) === path.resolve(b));
+
 export function registerYoutubeIPC({ handle, getWindow }: { handle: Handle; getWindow: () => BrowserWindow | null }) {
   let active: { cancel: () => void } | null = null;
+  const downloaded: string[] = []; // arquivos baixados nesta sessão (os únicos aceitos para gerar cortes)
 
   handle("ressoa:youtube-download", async (input: unknown): Promise<YoutubeDownloadResult> => {
     if (active) throw new Error("Já existe um download em andamento.");
@@ -78,8 +83,10 @@ export function registerYoutubeIPC({ handle, getWindow }: { handle: Handle; getW
       });
       job.cancel = run.cancel;
       const info = await run.promise;
+      const filepath = path.resolve(String(info.filepath));
+      downloaded.push(filepath);
       return {
-        filepath: path.resolve(String(info.filepath)),
+        filepath,
         title: String(info.title ?? ""),
         width: finiteOrNull(info.width),
         height: finiteOrNull(info.height),
@@ -110,6 +117,10 @@ export function registerYoutubeIPC({ handle, getWindow }: { handle: Handle; getW
     },
     cancelActive() {
       active?.cancel();
+    },
+    /** O arquivo foi baixado por este app nesta sessão? */
+    isDownloadedFile(file: unknown): file is string {
+      return typeof file === "string" && path.isAbsolute(file) && downloaded.some((d) => samePath(d, file));
     },
   };
 }

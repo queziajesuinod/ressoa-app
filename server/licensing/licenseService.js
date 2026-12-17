@@ -138,6 +138,7 @@ function createLicenseService({ repo, keys, config, clock = () => Date.now() }) 
       if (!sameDevice) throw new LicenseError(403, 'device_revoked', MESSAGES.deviceRevoked);
 
       const token = await repo.findTokenById(activation.accessTokenId, tx);
+      if (!token) throw new LicenseError(403, 'device_revoked', MESSAGES.deviceRevoked); // token apagado: trata como desativado
       const now = clock();
       assertTokenUsable(token, now, config);
       const plan = await repo.findPlanById(token.planId, tx);
@@ -147,13 +148,39 @@ function createLicenseService({ repo, keys, config, clock = () => Date.now() }) 
     });
   }
 
+  /**
+   * Autoriza uma chamada do app (ex.: IA): licença válida e DENTRO do prazo, deste computador,
+   * ativação ainda ativa e token em dia. Usado a cada pedido — bloqueio vale na hora.
+   * @returns {Promise<{ tokenId: string, activationId: string, planCode: string }>}
+   */
+  async function authorize({ license, machineId }) {
+    if (!isValidMachineId(machineId)) throw new LicenseError(401, 'invalid_license', MESSAGES.invalidLicense);
+    const result = verifyLicense(license, keys.publicKey, { now: clock() });
+    if (!result.ok || result.payload.mid !== machineId) {
+      throw new LicenseError(401, 'invalid_license', MESSAGES.invalidLicense);
+    }
+    const { payload } = result;
+    return repo.withTransaction(async (tx) => {
+      const activation = await repo.findActivationById(payload.lid, tx);
+      const sameDevice = activation
+        && activation.status === 'active'
+        && activation.accessTokenId === payload.tid
+        && activation.machineId === machineId;
+      if (!sameDevice) throw new LicenseError(403, 'device_revoked', MESSAGES.deviceRevoked);
+      const token = await repo.findTokenById(activation.accessTokenId, tx);
+      if (!token) throw new LicenseError(403, 'device_revoked', MESSAGES.deviceRevoked); // token apagado: trata como desativado
+      assertTokenUsable(token, clock(), config);
+      return { tokenId: token.id, activationId: activation.id, planCode: payload.plan };
+    });
+  }
+
   async function deactivate({ license, machineId }) {
     const payload = verifyForMachine(license, machineId);
     await repo.revokeActivation({ activationId: payload.lid, accessTokenId: payload.tid, machineId });
     return { deactivated: true };
   }
 
-  return Object.freeze({ activate, renew, deactivate });
+  return Object.freeze({ activate, renew, deactivate, authorize });
 }
 
 module.exports = { createLicenseService, LicenseError, sanitizeDeviceMeta };

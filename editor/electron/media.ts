@@ -276,7 +276,27 @@ export async function pluginPreviewProxy(file: string, kind: MediaAsset["kind"],
   return transcodePreview(file, kind, cacheDir, hash, true, signal);
 }
 
+// RESSOA: um proxy por arquivo por vez. Quem pedir o mesmo proxy enquanto ele é gerado espera o
+// mesmo trabalho (antes, cada pedido recomeçava do zero um vídeo de 2 h).
+const runningPreviews = new Map<string, Promise<string>>();
+
 async function transcodePreview(
+  file: string, kind: MediaAsset["kind"], cacheDir: string, hash: string,
+  performance: boolean, signal?: AbortSignal,
+): Promise<string> {
+  const key = `${cacheDir}|${hash}|${kind}|${performance}`;
+  const running = runningPreviews.get(key);
+  if (running) return running;
+  const job = transcodePreviewNow(file, kind, cacheDir, hash, performance, signal);
+  runningPreviews.set(key, job);
+  try {
+    return await job;
+  } finally {
+    runningPreviews.delete(key);
+  }
+}
+
+async function transcodePreviewNow(
   file: string, kind: MediaAsset["kind"], cacheDir: string, hash: string,
   performance: boolean, signal?: AbortSignal,
 ): Promise<string> {
@@ -293,7 +313,8 @@ async function transcodePreview(
   const temporary = path.join(cacheDir, `${hash}-${randomUUID()}.${extension}`);
   proxyTemporaries.add(temporary);
   try {
-    const args = ["-v", "error", "-y", "-i", file];
+    // RESSOA: decodifica pela placa de vídeo quando houver (4K VP9/AV1 em software é lento demais).
+    const args = ["-v", "error", "-y", ...(kind === "video" ? ["-hwaccel", "auto"] : []), "-i", file];
     if (kind === "image") args.push("-frames:v", "1", temporary);
     else if (kind === "audio")
       args.push(
@@ -342,7 +363,8 @@ async function transcodePreview(
         temporary,
       );
     }
-    await runMediaTool("ffmpeg", args, 15 * 60_000, 16 * 1024 * 1024, { signal });
+    // RESSOA: vídeos de culto têm 2 h+; 15 min não bastava para gerar o proxy.
+    await runMediaTool("ffmpeg", args, (kind === "video" ? 180 : 15) * 60_000, 16 * 1024 * 1024, { signal });
     signal?.throwIfAborted();
     await rename(temporary, destination);
     return mediaURL(destination);

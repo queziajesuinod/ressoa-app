@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DerivativeProgress, EditorAPI, ExportProgress } from "../src/core/types";
 import type { AssistantEvent } from "../src/core/assistantTypes";
-import type { RessoaAPI, RessoaLicenseState, YoutubeProgressEvent } from "../src/ressoa/types"; // RESSOA
+import type { CutsProgressEvent, RessoaAPI, RessoaLicenseState, YoutubeProgressEvent } from "../src/ressoa/types"; // RESSOA
 const api: EditorAPI = {
   searchOnlineMusic: query => ipcRenderer.invoke("online-music-search", query),
   previewOnlineMusic: id => ipcRenderer.invoke("online-music-preview", id),
@@ -143,6 +143,16 @@ const ressoaAPI: RessoaAPI = {
     const listener = (_: unknown, state: RessoaLicenseState) => callback(state);
     ipcRenderer.on("ressoa:license-changed", listener);
     return () => ipcRenderer.removeListener("ressoa:license-changed", listener);
+  },
+  loadTranscript: (videoPath) => ressoaInvoke("ressoa:transcript-load", videoPath),
+  whisperStatus: () => ressoaInvoke("ressoa:whisper-status"),
+  generateCuts: (request) => ressoaInvoke("ressoa:cuts-generate", request),
+  moreCuts: (request) => ressoaInvoke("ressoa:cuts-more", request),
+  cancelCuts: () => ressoaInvoke("ressoa:cuts-cancel"),
+  onCutsProgress: (callback) => {
+    const listener = (_: unknown, event: CutsProgressEvent) => callback(event);
+    ipcRenderer.on("ressoa:cuts-progress", listener);
+    return () => ipcRenderer.removeListener("ressoa:cuts-progress", listener);
   },
   downloadYoutube: (request) => ressoaInvoke("ressoa:youtube-download", request),
   cancelYoutube: () => ressoaInvoke("ressoa:youtube-cancel"),

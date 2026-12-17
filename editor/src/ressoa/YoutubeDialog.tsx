@@ -1,8 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import type { YoutubeBrowser, YoutubeDownloadRequest, YoutubeDownloadResult, YoutubeProgressEvent } from "./types";
+import { VIDEO_TYPES, VIDEO_TYPE_LABELS, type VideoType } from "./cuts/cutStyles";
+import type { MediaAsset } from "../core/types";
+import type { CutsProgressEvent, CutsResult, YoutubeBrowser, YoutubeDownloadRequest, YoutubeDownloadResult, YoutubeProgressEvent, CutsTranscription, WhisperStatus } from "./types";
 
-// RESSOA: baixar vídeo do YouTube no computador (IP de casa) e colocar na biblioteca do projeto.
+// RESSOA: baixar vídeo do YouTube no computador (IP de casa) e, se pedido, gerar os cortes
+// automáticos (Fase 2b): tipo do vídeo + quantidade -> 1 timeline por corte.
 // Usa as classes de modal do ReaCut para ficar com a mesma cara do editor.
 
 const PREFS_KEY = "ressoa.youtube";
@@ -20,11 +23,41 @@ const BROWSERS: { value: YoutubeBrowser; label: string; platforms: string[] }[] 
   { value: "edge", label: "Edge", platforms: ["win", "mac"] },
   { value: "brave", label: "Brave", platforms: ["win", "mac", "linux"] },
 ];
+const CUT_STAGES: Record<CutsProgressEvent["stage"], string> = {
+  setup: "Baixando o transcritor (só na primeira vez)…",
+  audio: "Separando o áudio do vídeo…",
+  speech: "Separando a fala do louvor cantado…",
+  transcribe: "Transcrevendo só os momentos de fala (pode levar alguns minutos)…",
+  suggest: "Escolhendo os melhores trechos…",
+};
+function cutStageText(ev: CutsProgressEvent | null): string {
+  if (!ev) return "Preparando os cortes…";
+  const base = CUT_STAGES[ev.stage];
+  return typeof ev.percent === "number" && ev.percent > 0 ? `${base} ${ev.percent}%` : base;
+}
 
-type Prefs = Pick<YoutubeDownloadRequest, "maxHeight" | "cookiesMode"> & { browser: YoutubeBrowser };
-const DEFAULT_PREFS: Prefs = { maxHeight: 1080, cookiesMode: "none", browser: "firefox" };
+function transcriptionHint(mode: CutsTranscription, status: WhisperStatus | null): string {
+  if (status && !status.supported) return "A transcrição no computador ainda não está disponível neste sistema: será feita na nuvem.";
+  if (mode === "cloud") return "O áudio da fala é enviado ao servidor do Ressoa para transcrever (usa créditos de IA).";
+  if (status && !status.installed) return `Na primeira vez o Ressoa baixa o transcritor (cerca de ${status.downloadMB} MB). Depois funciona sem enviar o áudio e sem gastar créditos — pode levar mais tempo que a nuvem.`;
+  return "Transcreve no seu computador, sem enviar o áudio e sem gastar créditos — pode levar mais tempo que a nuvem.";
+}
+
+const MIN_CUTS = 1;
+const MAX_CUTS = 20;
+
+type Prefs = Pick<YoutubeDownloadRequest, "maxHeight" | "cookiesMode"> & {
+  browser: YoutubeBrowser;
+  cutsEnabled: boolean;
+  videoType: VideoType;
+  count: number;
+  transcription: CutsTranscription;
+};
+const DEFAULT_PREFS: Prefs = { maxHeight: 1080, cookiesMode: "none", browser: "firefox", cutsEnabled: true, videoType: "culto", count: 5, transcription: "local" };
 
 const platform = /Windows/i.test(navigator.userAgent) ? "win" : /Mac/i.test(navigator.userAgent) ? "mac" : "linux";
+
+const clampCount = (n: number) => Math.min(MAX_CUTS, Math.max(MIN_CUTS, Math.round(n)));
 
 function loadPrefs(): Prefs {
   try {
@@ -33,6 +66,10 @@ function loadPrefs(): Prefs {
       maxHeight: QUALITIES.some((q) => q.value === saved.maxHeight) ? saved.maxHeight! : DEFAULT_PREFS.maxHeight,
       cookiesMode: saved.cookiesMode === "browser" ? "browser" : "none",
       browser: BROWSERS.some((b) => b.value === saved.browser) ? saved.browser! : DEFAULT_PREFS.browser,
+      cutsEnabled: typeof saved.cutsEnabled === "boolean" ? saved.cutsEnabled : DEFAULT_PREFS.cutsEnabled,
+      videoType: (VIDEO_TYPES as readonly string[]).includes(saved.videoType as string) ? saved.videoType! : DEFAULT_PREFS.videoType,
+      count: Number.isFinite(saved.count) ? clampCount(saved.count!) : DEFAULT_PREFS.count,
+      transcription: saved.transcription === "cloud" ? "cloud" : "local",
     };
   } catch {
     return DEFAULT_PREFS;
@@ -53,28 +90,77 @@ function fmtClock(sec: number | null) {
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-function progressText(ev: YoutubeProgressEvent | null): string {
-  if (!ev) return "Preparando…";
+function downloadText(ev: YoutubeProgressEvent | null): string {
+  if (!ev) return "Preparando o download…";
   if (ev.type === "stage") return "Juntando vídeo e áudio…";
   const speed = ev.speed !== null ? ` · ${fmtBytes(ev.speed)}/s` : "";
-  return `Parte ${ev.part} · ${ev.percent ?? 0}% de ${fmtBytes(ev.total)}${speed} · faltam ${fmtClock(ev.eta)}`;
+  return `Baixando · parte ${ev.part} · ${ev.percent ?? 0}% de ${fmtBytes(ev.total)}${speed} · faltam ${fmtClock(ev.eta)}`;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export default function YoutubeDialog({ onClose, onDownloaded }: {
+type Phase = "idle" | "opening" | "download" | "cuts";
+
+function fmtElapsed(ms: number) {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+export type VideoSource = "youtube" | "file" | "project";
+
+/** Vídeo pronto para cortar: arquivo autorizado pelo editor + metadados. */
+export interface CutsSource {
+  filepath: string;
+  title: string;
+  duration: number;
+  /** Já importado (vídeo do computador/projeto); se ausente, a tela importa o arquivo baixado. */
+  asset?: MediaAsset;
+}
+
+export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, confirmNewProject, projectVideos, importVideo }: {
   onClose: () => void;
-  /** Recebe o arquivo baixado para importar no projeto. */
+  /** Só baixar: recebe o arquivo para importar no projeto atual. */
   onDownloaded: (result: YoutubeDownloadResult) => Promise<void>;
+  /** Cortes prontos: monta e abre o projeto novo (1 timeline por corte). */
+  onCutsReady: (input: { source: CutsSource; cuts: CutsResult; videoType: VideoType; requested: number }) => Promise<void>;
+  /** Pergunta se pode trocar o projeto aberto (alterações não salvas). */
+  confirmNewProject: () => boolean;
+  /** Vídeos já na biblioteca do projeto aberto (ex.: baixados em outro momento). */
+  projectVideos: MediaAsset[];
+  /** Abre o diálogo de arquivos do editor e devolve o vídeo escolhido (já autorizado). */
+  importVideo: () => Promise<MediaAsset | null>;
 }) {
   const api = window.ressoaAPI;
   const [url, setUrl] = useState("");
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<YoutubeProgressEvent | null>(null);
+  const [source, setSource] = useState<VideoSource>("youtube");
+  const [projectAssetId, setProjectAssetId] = useState(projectVideos[0]?.id ?? "");
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [download, setDownload] = useState<YoutubeProgressEvent | null>(null);
+  const [cutStage, setCutStage] = useState<CutsProgressEvent | null>(null);
+  const [whisper, setWhisper] = useState<WhisperStatus | null>(null);
   const [error, setError] = useState("");
+  const busy = phase !== "idle";
+  // Trava síncrona: um 2º clique antes da tela atualizar não começa outro processo (evita cortes duplicados).
+  const running = useRef(false);
+  const [startedAt, setStartedAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
 
-  useEffect(() => api?.onYoutubeProgress(setProgress), [api]);
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => api?.onYoutubeProgress(setDownload), [api]);
+  useEffect(() => api?.onCutsProgress(setCutStage), [api]);
+  useEffect(() => {
+    let alive = true;
+    api?.whisperStatus().then((s) => { if (alive) setWhisper(s); }).catch(() => {});
+    return () => { alive = false; };
+  }, [api]);
+  // Sem versão local neste sistema: usa a nuvem.
+  const transcription: CutsTranscription = whisper && !whisper.supported ? "cloud" : prefs.transcription;
 
   function updatePrefs(patch: Partial<Prefs>) {
     const next = { ...prefs, ...patch };
@@ -82,59 +168,196 @@ export default function YoutubeDialog({ onClose, onDownloaded }: {
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
   }
 
+  const wantsCuts = source !== "youtube" || prefs.cutsEnabled;
+  const canSubmit = source === "youtube" ? !!url.trim() : source === "project" ? !!projectAssetId : true;
+
+  /** Resolve o vídeo de origem (baixa, escolhe no computador ou pega do projeto). */
+  async function resolveSource(): Promise<CutsSource | null> {
+    if (source === "project") {
+      const asset = projectVideos.find((a) => a.id === projectAssetId);
+      if (!asset) throw new Error("Escolha um vídeo da biblioteca do projeto.");
+      return { filepath: asset.path, title: asset.name, duration: asset.duration, asset };
+    }
+    if (source === "file") {
+      setPhase("opening"); // vídeos longos: o editor lê o arquivo e gera miniatura/forma de onda (pode levar minutos)
+      const asset = await importVideo();
+      if (!asset) return null; // diálogo cancelado
+      return { filepath: asset.path, title: asset.name.replace(/\.[^.]+$/, ""), duration: asset.duration, asset };
+    }
+    setPhase("download");
+    const result = await api!.downloadYoutube({
+      url: url.trim(),
+      maxHeight: prefs.maxHeight,
+      cookiesMode: prefs.cookiesMode,
+      browser: prefs.cookiesMode === "browser" ? prefs.browser : undefined,
+    });
+    if (!prefs.cutsEnabled) {
+      await onDownloaded(result);
+      return null;
+    }
+    return { filepath: result.filepath, title: result.title, duration: result.duration ?? 0 };
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!api || !url.trim() || busy) return;
-    setBusy(true);
+    if (!api || !canSubmit || busy || running.current) return;
+    if (wantsCuts && !confirmNewProject()) return;
+    running.current = true;
     setError("");
-    setProgress(null);
+    setDownload(null);
+    setCutStage(null);
+    setStartedAt(Date.now());
+    setNow(Date.now());
     try {
-      const result = await api.downloadYoutube({
-        url: url.trim(),
-        maxHeight: prefs.maxHeight,
-        cookiesMode: prefs.cookiesMode,
-        browser: prefs.cookiesMode === "browser" ? prefs.browser : undefined,
+      const picked = await resolveSource();
+      if (!picked) {
+        if (source === "youtube") onClose(); // só baixar: já importou
+        return;
+      }
+      setPhase("cuts");
+      const count = clampCount(prefs.count);
+      const cuts = await api.generateCuts({
+        filepath: picked.filepath,
+        title: picked.title,
+        duration: picked.duration,
+        videoType: prefs.videoType,
+        count,
+        transcription,
       });
-      await onDownloaded(result);
+      await onCutsReady({ source: picked, cuts, videoType: prefs.videoType, requested: count });
       onClose();
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      running.current = false;
+      setPhase("idle");
     }
   }
 
   const close = () => {
-    if (busy) void api?.cancelYoutube();
+    if (phase === "download") void api?.cancelYoutube();
+    if (phase === "cuts") void api?.cancelCuts();
     onClose();
   };
 
-  const percent = progress?.type === "progress" ? progress.percent ?? 0 : null;
-  const merging = progress?.type === "stage";
+  const percent = phase === "download" && download?.type === "progress" ? download.percent ?? 0 : null;
+  const indeterminate = phase !== "download" || percent === null || download?.type === "stage";
+  const stageText = phase === "opening"
+    ? "Abrindo o vídeo… (vídeos longos levam alguns minutos para preparar)"
+    : phase === "cuts" ? cutStageText(cutStage) : downloadText(download);
+  const statusText = startedAt ? `${stageText} · ${fmtElapsed(now - startedAt)}` : stageText;
   const browserOptions = BROWSERS.filter((b) => b.platforms.includes(platform));
   const blockedCookies = platform === "win" && prefs.cookiesMode === "browser" && ["chrome", "edge", "brave"].includes(prefs.browser);
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
-      <section role="dialog" aria-modal="true" aria-label="Baixar do YouTube" className="modal ressoa-yt">
+      <section role="dialog" aria-modal="true" aria-label="Vídeo e cortes" className="modal ressoa-yt">
         <header>
-          <h2>Baixar do YouTube</h2>
+          <h2>Vídeo e cortes automáticos</h2>
           <button aria-label="Fechar" onClick={close}><X size={18} /></button>
         </header>
         <form className="modal-body ressoa-yt__body" onSubmit={handleSubmit}>
-          <label className="ressoa-yt__field">
-            <span>Link do vídeo</span>
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://youtube.com/watch?v=..."
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-              autoFocus
-            />
-          </label>
-          <div className="ressoa-yt__row">
+          <div className="ressoa-yt__types ressoa-yt__sources" role="radiogroup" aria-label="Origem do vídeo">
+            {([["youtube", "Link do YouTube"], ["file", "Vídeo do computador"], ["project", "Vídeo do projeto"]] as const).map(([value, label]) => (
+              <button key={value} type="button" role="radio" aria-checked={source === value} className={source === value ? "active" : ""} disabled={busy} onClick={() => setSource(value)}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {source === "youtube" && (
+            <label className="ressoa-yt__field">
+              <span>Link do vídeo</span>
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://youtube.com/watch?v=..."
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy}
+                autoFocus
+              />
+            </label>
+          )}
+          {source === "file" && (
+            <p className="ressoa-yt__hint">Ao continuar, escolha o vídeo no seu computador (pode ser um baixado antes, gravado ou exportado de outro programa).</p>
+          )}
+          {source === "project" && (projectVideos.length ? (
+            <label className="ressoa-yt__field">
+              <span>Vídeo da biblioteca do projeto</span>
+              <select value={projectAssetId} disabled={busy} onChange={(e) => setProjectAssetId(e.target.value)}>
+                {projectVideos.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+          ) : (
+            <p className="ressoa-yt__hint">O projeto aberto ainda não tem vídeos. Importe um vídeo ou use "Vídeo do computador".</p>
+          ))}
+
+          <fieldset className="ressoa-yt__cuts" disabled={busy}>
+            {source === "youtube" && (
+              <label className="ressoa-yt__toggle">
+                <input type="checkbox" checked={prefs.cutsEnabled} onChange={(e) => updatePrefs({ cutsEnabled: e.target.checked })} />
+                <span>Gerar cortes automáticos (9:16, com legenda)</span>
+              </label>
+            )}
+            {wantsCuts && (
+              <>
+                <div className="ressoa-yt__types" role="radiogroup" aria-label="Tipo do vídeo">
+                  {VIDEO_TYPES.map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.videoType === type}
+                      className={prefs.videoType === type ? "active" : ""}
+                      onClick={() => updatePrefs({ videoType: type })}
+                    >
+                      {VIDEO_TYPE_LABELS[type]}
+                    </button>
+                  ))}
+                </div>
+                <label className="ressoa-yt__field ressoa-yt__count">
+                  <span>Quantidade de cortes</span>
+                  <input
+                    type="number"
+                    min={MIN_CUTS}
+                    max={MAX_CUTS}
+                    value={prefs.count}
+                    onChange={(e) => updatePrefs({ count: clampCount(Number(e.target.value) || MIN_CUTS) })}
+                  />
+                </label>
+                <div className="ressoa-yt__field">
+                  <span>Transcrição</span>
+                  <div className="ressoa-yt__types" role="radiogroup" aria-label="Onde transcrever">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={transcription === "local"}
+                      className={transcription === "local" ? "active" : ""}
+                      disabled={busy || (whisper !== null && !whisper.supported)}
+                      onClick={() => updatePrefs({ transcription: "local" })}
+                    >
+                      No computador (grátis)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={transcription === "cloud"}
+                      className={transcription === "cloud" ? "active" : ""}
+                      disabled={busy}
+                      onClick={() => updatePrefs({ transcription: "cloud" })}
+                    >
+                      Na nuvem (mais rápido)
+                    </button>
+                  </div>
+                </div>
+                <p className="ressoa-yt__hint">{transcriptionHint(transcription, whisper)}</p>
+                <p className="ressoa-yt__hint">Cria um projeto novo com um timeline por corte (35 s a 1 min, sem trechos de música) e mais um timeline com o vídeo completo já legendado, para cortes manuais. A escolha dos trechos usa a IA do Ressoa (precisa de internet).</p>
+              </>
+            )}
+          </fieldset>
+
+          {source === "youtube" && <div className="ressoa-yt__row">
             <label className="ressoa-yt__field">
               <span>Qualidade máxima</span>
               <select value={prefs.maxHeight} disabled={busy} onChange={(e) => updatePrefs({ maxHeight: Number(e.target.value) as Prefs["maxHeight"] })}>
@@ -154,29 +377,32 @@ export default function YoutubeDialog({ onClose, onDownloaded }: {
                 {browserOptions.map((b) => <option key={b.value} value={b.value}>Cookies do {b.label}</option>)}
               </select>
             </label>
-          </div>
-          <p className="ressoa-yt__hint">
-            {blockedCookies
-              ? "No Windows, o Chrome, o Edge e o Brave não deixam outros programas lerem os cookies. Use o Firefox logado no YouTube."
-              : "Sem cookies funciona para a maioria dos vídeos. Se o YouTube pedir confirmação de que você não é um robô, use os cookies do navegador onde está logado."}
-          </p>
+          </div>}
+          {source === "youtube" && blockedCookies && (
+            <p className="ressoa-yt__hint">No Windows, o Chrome, o Edge e o Brave não deixam outros programas lerem os cookies. Use o Firefox logado no YouTube.</p>
+          )}
 
           {busy && (
             <div className="ressoa-yt__progress" aria-live="polite">
               <div className="ressoa-yt__bar">
                 <div
-                  className={`ressoa-yt__fill${percent === null || merging ? " ressoa-yt__fill--indeterminate" : ""}`}
-                  style={percent !== null && !merging ? { transform: `scaleX(${percent / 100})` } : undefined}
+                  className={`ressoa-yt__fill${indeterminate ? " ressoa-yt__fill--indeterminate" : ""}`}
+                  style={!indeterminate && percent !== null ? { transform: `scaleX(${percent / 100})` } : undefined}
                 />
               </div>
-              <p>{progressText(progress)}</p>
+              <p>{statusText}</p>
             </div>
           )}
           {error && <p className="ressoa-yt__error" role="alert">{error}</p>}
 
           <footer className="ressoa-yt__footer">
-            <button type="button" onClick={close}>{busy ? "Cancelar download" : "Fechar"}</button>
-            <button type="submit" className="primary" disabled={busy || !url.trim()}>{busy ? "Baixando…" : "Baixar e importar"}</button>
+            <button type="button" onClick={close}>{busy ? "Cancelar" : "Fechar"}</button>
+            <button type="submit" className="primary" disabled={busy || !canSubmit}>
+              {busy ? "Trabalhando…"
+                : source === "file" ? "Escolher vídeo e gerar cortes"
+                  : source === "project" ? "Gerar cortes"
+                    : prefs.cutsEnabled ? "Baixar e gerar cortes" : "Baixar e importar"}
+            </button>
           </footer>
         </form>
       </section>

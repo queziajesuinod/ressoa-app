@@ -13,6 +13,7 @@ const videoAnalysisRouter = require('./routers/videoAnalysisRoutes');
 const youtubeHelperRouter = require('./routers/youtubeHelperRoutes');
 const youtubePublicRouter = require('./routers/youtubePublicRoutes');
 const desktopLicenseRouter = require('./routers/desktopLicenseRoutes');
+const desktopAiRouter = require('./routers/desktopAiRoutes');
 const autenticado = require('./middlewares/autenticado');
 const tenantContext = require('./middlewares/tenantContext');
 
@@ -27,6 +28,8 @@ app.use(cors());
 app.use(compression());
 // Ressoa Desktop: ativacao por token e renovacao da licenca (publicas, com rate limit).
 // Montado ANTES do parser global: corpo pequeno (16 KB), nao 5 MB.
+// IA do app (transcrição, sugestão de cortes) — antes do router de licença (parser de 16 KB).
+app.use('/api/desktop/ai', desktopAiRouter);
 app.use('/api/desktop', desktopLicenseRouter);
 app.use(express.json({ limit: '5mb' }));
 

@@ -163,3 +163,47 @@
 .ressoa-yt__footer button {
   padding: 6px 14px;
 }
+
+/* RESSOA (Fase 2b): cortes automáticos no diálogo do YouTube. */
+.ressoa-yt__cuts {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: grid;
+  gap: 10px;
+  background: #1f1f1f;
+}
+.ressoa-yt__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ressoa-yt__toggle input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+}
+.ressoa-yt__types {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.ressoa-yt__types button {
+  border: 1px solid var(--border);
+  background: #1b1b1b;
+  padding: 7px 6px;
+  font-size: 12px;
+}
+.ressoa-yt__types button.active {
+  border-color: var(--accent);
+}
+.ressoa-yt__count {
+  max-width: 180px;
+}
+.ressoa-yt__sources {
+  grid-template-columns: repeat(3, 1fr);
+}

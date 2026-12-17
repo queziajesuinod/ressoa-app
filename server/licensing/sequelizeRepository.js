@@ -61,6 +61,12 @@ function createSequelizeRepository({ sequelize, control }) {
         { where: { id: activationId, accessTokenId, machineId, status: 'active' } }
       );
     },
+
+    // Fase 2b: registro de uso de IA (ainda sem cobrança de créditos).
+    async recordUsage({ accessTokenId, activationId, action, provider, units, unit, status }) {
+      if (!control.AiUsage) throw new Error('Model AiUsage ausente (rode npm run control:migrate).');
+      await control.AiUsage.create({ accessTokenId, activationId, action, provider, units, unit, status });
+    },
   });
 }
 

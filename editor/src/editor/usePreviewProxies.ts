@@ -4,7 +4,9 @@ import type { Project } from "../core/types";
 const emptyURLs: ReadonlyMap<string, string> = new Map();
 
 export function usePreviewProxies(project: Project) {
-  const [enabled, setEnabled] = useState(() => localStorage.getItem("reacut-preview-proxies") === "on");
+  // RESSOA: proxy de preview LIGADO por padrão — vídeos do YouTube costumam vir em 4K/VP9 e
+  // travam o preview; o proxy (960p H.264) só vale para o preview, a exportação usa o original.
+  const [enabled, setEnabled] = useState(() => localStorage.getItem("reacut-preview-proxies") !== "off");
   const key = useMemo(() => {
     if (!enabled || !window.editorAPI) return "[]";
     const used = new Set(project.clips.map(clip => clip.assetId));

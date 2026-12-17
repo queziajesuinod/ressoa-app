@@ -34,13 +34,13 @@ describe("buildDownloadArgs", () => {
     expect(args[args.indexOf("--playlist-items") + 1]).toBe("1");
     expect(args[args.indexOf("--ffmpeg-location") + 1]).toBe(base.ffmpegPath);
     expect(args[args.indexOf("--js-runtimes") + 1]).toBe(`deno:${base.denoPath}`);
-    expect(args[args.indexOf("-S") + 1]).toBe("res:1080,fps,br");
+    expect(args[args.indexOf("-S") + 1]).toBe("res:1080,vcodec:h264,fps,br");
     expect(args).not.toContain("--cookies-from-browser");
   });
 
   it("uses best quality when maxHeight is 0 and browser cookies when asked", () => {
     const args = buildDownloadArgs({ ...base, maxHeight: 0, cookies: { mode: "browser", browser: "firefox" } });
-    expect(args[args.indexOf("-S") + 1]).toBe("res,fps,br");
+    expect(args[args.indexOf("-S") + 1]).toBe("res,vcodec:h264,fps,br");
     expect(args[args.indexOf("--cookies-from-browser") + 1]).toBe("firefox");
   });
 

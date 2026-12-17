@@ -34,7 +34,46 @@ export type YoutubeProgressEvent =
   | { type: "progress"; part: number; downloaded: number | null; total: number | null; percent: number | null; speed: number | null; eta: number | null }
   | { type: "stage"; stage: "merging" };
 
+export type CutsVideoType = "podcast" | "palestra" | "culto" | "aula";
+
+export interface CutsRequest {
+  filepath: string;
+  title: string;
+  duration: number;
+  videoType: CutsVideoType;
+  count: number;
+  /** "local" = whisper.cpp neste computador (grátis); "cloud" = servidor do Ressoa. */
+  transcription: CutsTranscription;
+}
+
+export type CutsTranscription = "local" | "cloud";
+
+export interface WhisperStatus {
+  supported: boolean;
+  installed: boolean;
+  downloadMB: number;
+}
+
+export interface CutsResult {
+  language: string | null;
+  words: { word: string; start: number; end: number }[];
+  cuts: { start: number; end: number; title: string }[];
+  /** Momentos de fala (sem louvor cantado nem vídeos informativos), em segundos do vídeo original. */
+  speech: { start: number; end: number }[];
+}
+
+export type CutsProgressEvent = { stage: "setup" | "audio" | "speech" | "transcribe" | "suggest"; percent?: number };
+
 export interface RessoaAPI {
+  /** Transcrição guardada do vídeo (null se ainda não foi transcrito). */
+  loadTranscript: (videoPath: string) => Promise<{ assetPath: string; videoType: CutsVideoType; words: { word: string; start: number; end: number }[] } | null>;
+  /** Transcrição no computador: disponível neste sistema? já baixada? */
+  whisperStatus: () => Promise<WhisperStatus>;
+  generateCuts: (request: CutsRequest) => Promise<CutsResult>;
+  /** "Mais cortes": outros trechos do mesmo vídeo, sem repetir os já sugeridos. */
+  moreCuts: (request: { filepath: string; count: number }) => Promise<CutsResult>;
+  cancelCuts: () => Promise<boolean>;
+  onCutsProgress: (callback: (event: CutsProgressEvent) => void) => () => void;
   licenseStatus: () => Promise<RessoaLicenseState>;
   activateLicense: (accessToken: string) => Promise<RessoaLicenseState>;
   deactivateLicense: () => Promise<RessoaLicenseState>;

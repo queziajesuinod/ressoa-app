@@ -65,6 +65,8 @@ export interface LicenseManager {
   isActive(): boolean;
   stop(): void;
   getState(): LicenseState;
+  /** Licença + ID da máquina para chamadas autenticadas ao servidor (só no processo principal). */
+  credentials(): { license: string; machineId: string } | null;
 }
 
 const defaultTimers: Timers = {
@@ -268,5 +270,9 @@ export function createLicenseManager({
     renewTimer = null;
   }
 
-  return Object.freeze({ init, activate, renew, deactivate, isActive, stop, getState: () => state });
+  function credentials() {
+    return isActive() && license && machineId ? { license, machineId } : null;
+  }
+
+  return Object.freeze({ init, activate, renew, deactivate, isActive, stop, getState: () => state, credentials });
 }
