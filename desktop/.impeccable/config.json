@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "src/renderer/index.html"
+        ],
+        "createdAt": "2026-12-17T01:35:50.311Z",
+        "reason": "Claude triage: indeterminate download progress bar (literal progress motion), disabled under prefers-reduced-motion"
+      }
+    ]
+  }
+}
