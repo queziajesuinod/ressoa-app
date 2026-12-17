@@ -1,4 +1,5 @@
 import type { Clip } from "../core/types";
+import { applyTextFont, applyTextShadow, shadowPadding } from "../ressoa/captions/textFont"; // RESSOA (Fase 5)
 import { getCropPixels, applyChromaKey, applyShapeMask } from "../core/visual";
 import { applyColorAdjustments } from "../core/color";
 interface Layer {
@@ -101,6 +102,12 @@ export function imagePreviewLayer(
   }
   return layer.canvas;
 }
+// RESSOA (Fase 5): o canvas não espera a fonte carregar — conta as cargas para invalidar o cache.
+let fontGeneration = 0;
+if (typeof document !== "undefined" && document.fonts) {
+  document.fonts.addEventListener("loadingdone", () => { fontGeneration += 1; });
+}
+
 export function textPreviewLayer(clip: Clip): {
   canvas: HTMLCanvasElement;
   width: number;
@@ -108,6 +115,7 @@ export function textPreviewLayer(clip: Clip): {
 } {
   const style = clip.text!;
   const cachedKey = JSON.stringify([
+    fontGeneration, // RESSOA (Fase 5): redesenha quando uma fonte termina de carregar
     style,
     clip.crop,
     clip.chromaKey,
@@ -116,11 +124,11 @@ export function textPreviewLayer(clip: Clip): {
   ]);
   const cached = cache.get(clip.id);
   if (cached?.key === cachedKey) return cached;
-  const font = `${style.bold ? "bold " : ""}${style.fontSize}px "${style.fontFamily}", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Arial Unicode MS", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`;
+  // RESSOA (Fase 5): fonte, peso, itálico, espaçamento e sombra iguais aos da exportação.
   const context = document.createElement("canvas").getContext("2d")!;
-  context.font = font;
+  applyTextFont(context, style);
   const lines = style.text.split("\n");
-  const padding = Math.ceil(style.fontSize * 0.25 + style.strokeWidth),
+  const padding = Math.ceil(style.fontSize * 0.25 + style.strokeWidth) + shadowPadding(style),
     width = Math.max(
       2,
       Math.ceil(
@@ -147,7 +155,7 @@ export function textPreviewLayer(clip: Clip): {
       ctx.fillStyle = style.background;
       ctx.fillRect(0, 0, width, height);
     }
-    ctx.font = font;
+    applyTextFont(ctx, style);
     ctx.textAlign = style.align;
     ctx.textBaseline = "middle";
     ctx.fillStyle = style.color;
@@ -162,7 +170,9 @@ export function textPreviewLayer(clip: Clip): {
           : width / 2;
     lines.forEach((line, i) => {
       const y = padding + lineHeight * (i + 0.5);
+      applyTextShadow(ctx, style);
       if (style.strokeWidth > 0) ctx.strokeText(line, x, y);
+      if (style.strokeWidth > 0) applyTextShadow(ctx, { ...style, shadow: undefined });
       ctx.fillText(line, x, y);
     });
     ctx.restore();

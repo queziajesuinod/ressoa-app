@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { CAPTION_FONTS } from "../src/ressoa/captions/textFont"; // RESSOA (Fase 5)
 import { existsSync } from "node:fs";
 import { access, mkdir, stat, rename, rm } from "node:fs/promises";
 import path from "node:path";
@@ -24,6 +25,22 @@ const developmentFont = path.resolve(
   "public/fonts/NotoSansSC.ttf",
 );
 if (existsSync(developmentFont)) registerBundledFont(developmentFont);
+
+/** RESSOA (Fase 5): fontes da legenda (public/fonts/ressoa) para a exportação. Devolve quantas registrou. */
+export function registerCaptionFonts(directory: string): number {
+  let count = 0;
+  for (const font of CAPTION_FONTS) {
+    const file = path.join(directory, font.file);
+    if (!existsSync(file)) continue;
+    try {
+      if (GlobalFonts.registerFromPath(file, font.family)) count += 1;
+    } catch {
+      /* fonte corrompida: a legenda cai na fonte padrão */
+    }
+  }
+  return count;
+}
+registerCaptionFonts(path.resolve(process.cwd(), "public/fonts/ressoa"));
 
 export function mediaURL(file: string): string {
   return `reacut-media://asset?path=${encodeURIComponent(path.resolve(file))}`;

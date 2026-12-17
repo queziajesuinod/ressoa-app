@@ -145,9 +145,13 @@ const ressoaAPI: RessoaAPI = {
     return () => ipcRenderer.removeListener("ressoa:license-changed", listener);
   },
   loadTranscript: (videoPath) => ressoaInvoke("ressoa:transcript-load", videoPath),
+  saveCaptionEdits: (request) => ressoaInvoke("ressoa:transcript-edits", request),
   whisperStatus: () => ressoaInvoke("ressoa:whisper-status"),
   generateCuts: (request) => ressoaInvoke("ressoa:cuts-generate", request),
   moreCuts: (request) => ressoaInvoke("ressoa:cuts-more", request),
+  chooseReferences: () => ressoaInvoke("ressoa:refs-choose"),
+  studyCaptions: (request) => ressoaInvoke("ressoa:captions-study", request),
+  cancelStudy: () => ressoaInvoke("ressoa:captions-study-cancel"),
   cancelCuts: () => ressoaInvoke("ressoa:cuts-cancel"),
   onCutsProgress: (callback) => {
     const listener = (_: unknown, event: CutsProgressEvent) => callback(event);

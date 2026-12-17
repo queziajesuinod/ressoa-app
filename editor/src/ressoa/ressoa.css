@@ -1,3 +1,54 @@
+/* RESSOA (Fase 5): fontes da legenda — mesmas famílias registradas na exportação (src/ressoa/captions/textFont.ts). */
+@font-face {
+  font-family: "Archivo Black";
+  src: url("/fonts/ressoa/ArchivoBlack-Regular.ttf") format("truetype");
+  font-weight: 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/ressoa/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Archivo Narrow";
+  src: url("/fonts/ressoa/ArchivoNarrow.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Playfair Display Italic";
+  src: url("/fonts/ressoa/PlayfairDisplay-Italic.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/ressoa/Fraunces.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Fraunces Italic";
+  src: url("/fonts/ressoa/Fraunces-Italic.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Permanent Marker";
+  src: url("/fonts/ressoa/PermanentMarker-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
 /* RESSOA: tela de ativação por token (usa as variáveis do ReaCut). */
 .ressoa-gate {
   position: fixed;
@@ -207,3 +258,49 @@
 .ressoa-yt__sources {
   grid-template-columns: repeat(3, 1fr);
 }
+
+/* RESSOA (Fase 5): tela Legendas */
+.ressoa-cap { width: min(920px, 96vw); }
+.ressoa-cap__tabs { display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--border, #2a2a2a); }
+.ressoa-cap__tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; color: inherit; opacity: .7; cursor: pointer; }
+.ressoa-cap__tabs button.active { opacity: 1; border-bottom-color: var(--accent, #4f8cff); }
+.ressoa-cap__tabs button:disabled { opacity: .35; cursor: not-allowed; }
+.ressoa-cap__body { max-height: min(70vh, 720px); overflow: auto; }
+.ressoa-cap__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.ressoa-cap__group { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border, #2a2a2a); border-radius: 8px; padding: 10px 12px; margin: 0; }
+.ressoa-cap__group legend { padding: 0 4px; font-weight: 600; }
+.ressoa-cap__group label { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.ressoa-cap__group label:has(input[type="checkbox"]) { justify-content: flex-start; }
+.ressoa-cap__group input[type="number"] { width: 76px; }
+.ressoa-cap__save { display: flex; gap: 8px; margin-top: 12px; }
+.ressoa-cap__save input { flex: 1; }
+.ressoa-cap__scope { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+.ressoa-cap__words { display: flex; flex-wrap: wrap; gap: 6px; }
+.ressoa-cap__word { border: 1px solid var(--border, #333); background: transparent; color: inherit; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+.ressoa-cap__word.is-emphasis { background: var(--accent, #4f8cff); border-color: transparent; color: #fff; font-style: italic; font-weight: 700; }
+.ressoa-cap__word.is-fixed { text-decoration: underline dotted; }
+.ressoa-cap__word-edit { width: 120px; padding: 4px 6px; }
+
+/* RESSOA (Fase 5b): galeria e prévia */
+.ressoa-cap__preview { display: block; border-radius: 10px; background: #0d0b10; }
+.ressoa-cap__style { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; }
+.ressoa-cap__live { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ressoa-cap__gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+.ressoa-cap__card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--border, #2a2a2a); border-radius: 10px; }
+.ressoa-cap__card.is-current { border-color: var(--accent, #4f8cff); }
+.ressoa-cap__card h3 { margin: 4px 0 0; font-size: 14px; }
+.ressoa-cap__card p { margin: 0; font-size: 12px; opacity: .7; text-align: center; }
+.ressoa-cap__card-actions { display: flex; gap: 6px; }
+@media (max-width: 760px) { .ressoa-cap__style { grid-template-columns: 1fr; } }
+
+/* RESSOA (Fase 5c): referências */
+.ressoa-cap__refs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.ressoa-cap__ref { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--border, #333); border-radius: 6px; }
+.ressoa-cap__ref button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 2px; }
+.ressoa-cap__inline { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.ressoa-cap__actions { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.ressoa-cap__study { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; border-top: 1px solid var(--border, #2a2a2a); padding-top: 12px; }
+.ressoa-cap__reading { display: grid; gap: 6px; margin: 0 0 8px; }
+.ressoa-cap__reading div { display: grid; grid-template-columns: 130px 1fr; gap: 8px; }
+.ressoa-cap__reading dt { font-weight: 600; opacity: .8; }
+.ressoa-cap__reading dd { margin: 0; }

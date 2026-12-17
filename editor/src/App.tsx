@@ -71,6 +71,11 @@ import { buildCutsProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA (Fa
 import { recaptionTimeline, timelineVideoPath } from "./ressoa/cuts/recaption"; // RESSOA (Fase 2b)
 import { appendCutsToProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA: "Mais cortes"
 import { MoreCutsDialog } from "./ressoa/cuts/MoreCutsDialog"; // RESSOA: "Mais cortes"
+import { CaptionStudio } from "./ressoa/captions/CaptionStudio"; // RESSOA (Fase 5)
+import { applyStyleToProject, canvasMeasure, deleteSavedTemplate, loadProjectStyle, loadSavedTemplates, saveProjectStyle, saveTemplate } from "./ressoa/captions/applyStyle"; // RESSOA (Fase 5)
+import { timelineWords, type CaptionWord } from "./ressoa/captions/engine"; // RESSOA (Fase 5)
+import { preloadCaptionFonts } from "./ressoa/captions/textFont"; // RESSOA (Fase 5)
+import type { CaptionEditsData } from "./ressoa/types"; // RESSOA (Fase 5)
 import type { BuiltinAsset } from "./core/builtinAssets";
 import MediaLibrary from "./components/MediaLibrary";
 import SourcePreview from "./components/SourcePreview";
@@ -527,6 +532,10 @@ export default function App() {
   const [speechMode, setSpeechMode] = useState<"asr" | "tts" | null>(null);
   const [youtubeOpen, setYoutubeOpen] = useState(false); // RESSOA
   const [moreCutsAsset, setMoreCutsAsset] = useState<MediaAsset | null>(null); // RESSOA: "Mais cortes"
+  // RESSOA (Fase 5): tela Legendas (estilo em massa + palavras).
+  const [captionStudio, setCaptionStudio] = useState<{
+    asset: MediaAsset; transcript: { word: string; start: number; end: number }[]; edits: CaptionEditsData; words: CaptionWord[];
+  } | null>(null);
   // RESSOA: agente Codex desligado — o painel nunca abre e o botão some (ver src/ressoa/flags.ts).
   const assistantOpen = RESSOA_CODEX_AGENT_ENABLED && s.agentOpen;
   const setAssistantOpen = s.setAgentOpen;
@@ -1225,6 +1234,18 @@ export default function App() {
               s.updateProject(recaptionTimeline(s.project, transcript));
               notify("Legenda refeita para os trechos que estão no timeline.");
             })}><Captions size={15} />Legendar</button>}
+          {/* RESSOA (Fase 5): estilo da legenda para todos os cortes, com edição em massa */}
+          {window.ressoaAPI && <button title="Estilo da legenda: um modelo para todos os cortes, com edição em massa e por palavra"
+            onClick={() => void safe(async () => {
+              const videoPath = timelineVideoPath(s.project);
+              const asset = videoPath ? s.project.assets.find((a) => a.path === videoPath && a.kind === "video") : undefined;
+              if (!asset) { notify("Abra um timeline com o vídeo para editar as legendas."); return; }
+              const saved = await window.ressoaAPI!.loadTranscript(asset.path);
+              if (!saved) { notify("Este vídeo ainda não foi transcrito. Use \"Cortes\" primeiro."); return; }
+              await preloadCaptionFonts();
+              const edits = saved.edits ?? { emphasisOn: [], emphasisOff: [], corrections: {} };
+              setCaptionStudio({ asset, transcript: saved.words, edits, words: timelineWords(s.project, asset, saved.words) });
+            })}><Type size={15} />Legendas</button>}
           {/* RESSOA: outros cortes do mesmo vídeo, sem repetir os já sugeridos */}
           {window.ressoaAPI && <button title="Pedir outros cortes deste vídeo à IA, sem repetir os que ela já sugeriu"
             onClick={() => {
@@ -1524,6 +1545,32 @@ export default function App() {
       )}
       {speechMode && <SpeechDialog mode={speechMode} onClose={() => setSpeechMode(null)} />}
       {/* RESSOA: o arquivo baixado entra pelo mesmo fluxo de importação do ReaCut */}
+      {captionStudio && <CaptionStudio
+        videoName={captionStudio.asset.name}
+        words={captionStudio.words}
+        initialTemplate={loadProjectStyle(s.project.id)}
+        savedTemplates={loadSavedTemplates()}
+        initialEdits={captionStudio.edits}
+        onClose={() => setCaptionStudio(null)}
+        onSaveTemplate={saveTemplate}
+        onDeleteTemplate={deleteSavedTemplate}
+        onChooseReferences={() => window.ressoaAPI!.chooseReferences()}
+        onStudy={(request) => window.ressoaAPI!.studyCaptions(request)}
+        onCancelStudy={() => void window.ressoaAPI?.cancelStudy()}
+        onApply={async (template, scope, edits) => {
+          const { asset, transcript } = captionStudio;
+          const kept = await window.ressoaAPI!.saveCaptionEdits({ filepath: asset.path, edits });
+          await preloadCaptionFonts();
+          const store = useEditorStore.getState();
+          const result = applyStyleToProject(store.project, { asset, transcript, template, measure: canvasMeasure, edits: kept, scope });
+          if (!result.timelines) throw new Error("Nenhum timeline com este vídeo para aplicar o estilo.");
+          store.updateProject(result.project);
+          saveProjectStyle(store.project.id, template);
+          setCaptionStudio((c) => (c ? { ...c, edits: kept } : c));
+          const skipped = result.skipped.length ? ` Ficaram como estavam: ${result.skipped.join(", ")}.` : "";
+          return `Estilo "${template.name}" aplicado em ${result.timelines} timeline(s), ${result.words} palavras.${skipped} Ctrl+Z desfaz.`;
+        }}
+      />}
       {moreCutsAsset && <MoreCutsDialog
         videoName={moreCutsAsset.name}
         defaultCount={(() => { try { return Number(JSON.parse(localStorage.getItem("ressoa.youtube") || "{}").count) || 5; } catch { return 5; } })()}

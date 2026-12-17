@@ -51,7 +51,10 @@ function extractJson(text) {
 
 // --- Provedores ---
 
-async function callClaude(system, user, { tool, maxTokens }) {
+// Provedores que enxergam imagens (opts.images). Os outros são pulados quando há imagem.
+const VISION_PROVIDERS = new Set(['claude', 'gemini']);
+
+async function callClaude(system, user, { tool, maxTokens, images = [] }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada no .env');
   const client = new Anthropic({ apiKey });
@@ -61,7 +64,15 @@ async function callClaude(system, user, { tool, maxTokens }) {
     system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     tools: [tool],
     tool_choice: { type: 'tool', name: tool.name },
-    messages: [{ role: 'user', content: `${user}\n\nUse a ferramenta ${tool.name} para entregar o resultado.` }],
+    messages: [{
+      role: 'user',
+      content: images.length
+        ? [
+          ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.data } })),
+          { type: 'text', text: `${user}\n\nUse a ferramenta ${tool.name} para entregar o resultado.` },
+        ]
+        : `${user}\n\nUse a ferramenta ${tool.name} para entregar o resultado.`,
+    }],
   });
   const block = response.content.find((b) => b.type === 'tool_use' && b.name === tool.name);
   if (block && block.input && typeof block.input === 'object') return block.input;
@@ -70,7 +81,7 @@ async function callClaude(system, user, { tool, maxTokens }) {
   return extractJson(raw);
 }
 
-async function callGemini(system, user, { maxTokens }) {
+async function callGemini(system, user, { maxTokens, images = [] }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no .env');
   const model = DEFAULT_MODELS.gemini;
@@ -79,7 +90,10 @@ async function callGemini(system, user, { maxTokens }) {
     url,
     {
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: 'user', parts: [{ text: user }] }],
+      contents: [{
+        role: 'user',
+        parts: [...images.map((img) => ({ inline_data: { mime_type: img.mime, data: img.data } })), { text: user }],
+      }],
       generationConfig: {
         temperature: 0.4,
         responseMimeType: 'application/json',
@@ -130,23 +144,25 @@ async function callGrok(system, user) {
  * @param {string} opts.user    mensagem do usuario.
  * @param {object} opts.tool    definicao de tool ({ name, description, input_schema }) usada no tool-use do Claude.
  * @param {number} [opts.maxTokens=3072]
+ * @param {{ mime: string, data: string }[]} [opts.images] imagens em base64 (só provedores com visão).
  */
 async function generateJson({
-  system, user, tool, maxTokens = 3072,
+  system, user, tool, maxTokens = 3072, images = [],
 }) {
   const chain = getProviderChain();
   if (!chain.length) throw new Error(`Nenhum provedor válido. Use: ${KNOWN_PROVIDERS.join(', ')}`);
 
   const errors = [];
   for (const provider of chain) {
+    if (images.length && !VISION_PROVIDERS.has(provider)) continue; // sem visão
     if (!PROVIDER_KEY_ENV[provider]()) {
       console.warn(`[llmJson] provedor "${provider}" sem chave configurada, pulando`);
       continue;
     }
     try {
       let parsed;
-      if (provider === 'claude') parsed = await callClaude(system, user, { tool, maxTokens });
-      else if (provider === 'gemini') parsed = await callGemini(system, user, { maxTokens });
+      if (provider === 'claude') parsed = await callClaude(system, user, { tool, maxTokens, images });
+      else if (provider === 'gemini') parsed = await callGemini(system, user, { maxTokens, images });
       else if (provider === 'groq') parsed = await callGroq(system, user);
       else parsed = await callGrok(system, user);
 

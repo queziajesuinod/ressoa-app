@@ -48,6 +48,18 @@ export interface CutsRequest {
 
 export type CutsTranscription = "local" | "cloud";
 
+export interface ReferenceFile {
+  path: string;
+  name: string;
+  kind: "video" | "imagem";
+}
+
+export interface CaptionEditsData {
+  emphasisOn: string[];
+  emphasisOff: string[];
+  corrections: Record<string, string>;
+}
+
 export interface WhisperStatus {
   supported: boolean;
   installed: boolean;
@@ -66,10 +78,17 @@ export type CutsProgressEvent = { stage: "setup" | "audio" | "speech" | "transcr
 
 export interface RessoaAPI {
   /** Transcrição guardada do vídeo (null se ainda não foi transcrito). */
-  loadTranscript: (videoPath: string) => Promise<{ assetPath: string; videoType: CutsVideoType; words: { word: string; start: number; end: number }[] } | null>;
+  loadTranscript: (videoPath: string) => Promise<{ assetPath: string; videoType: CutsVideoType; words: { word: string; start: number; end: number }[]; edits?: CaptionEditsData } | null>;
+  /** Fase 5: guarda destaques e correções da legenda deste vídeo. */
+  saveCaptionEdits: (request: { filepath: string; edits: CaptionEditsData }) => Promise<CaptionEditsData>;
   /** Transcrição no computador: disponível neste sistema? já baixada? */
   whisperStatus: () => Promise<WhisperStatus>;
   generateCuts: (request: CutsRequest) => Promise<CutsResult>;
+  /** Fase 5c: escolher referências de legenda (vídeos/imagens). */
+  chooseReferences: () => Promise<ReferenceFile[]>;
+  /** Fase 5c: a IA estuda as referências e devolve um modelo de legenda (bruto, validar no app). */
+  studyCaptions: (request: { references: string[]; notes: string; base?: unknown; fonts?: string[] }) => Promise<{ template: unknown; reading: Record<string, string>; images: number }>;
+  cancelStudy: () => Promise<boolean>;
   /** "Mais cortes": outros trechos do mesmo vídeo, sem repetir os já sugeridos. */
   moreCuts: (request: { filepath: string; count: number }) => Promise<CutsResult>;
   cancelCuts: () => Promise<boolean>;

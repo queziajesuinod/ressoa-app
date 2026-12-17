@@ -1,4 +1,5 @@
 import { EASINGS } from "../src/core/easing";
+import { applyTextFont, applyTextShadow, shadowPadding } from "../src/ressoa/captions/textFont"; // RESSOA (Fase 5)
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -210,6 +211,7 @@ function validate(project: Project, options: ExportOptions): number {
         throw new Error("文字描边宽度无效。");
       color(clip.text.color);
       color(clip.text.stroke);
+      if (clip.text.shadow) color(clip.text.shadow.color); // RESSOA (Fase 5)
       if (clip.text.background !== "transparent") color(clip.text.background);
     } else {
       const asset = assets.get(clip.assetId ?? "");
@@ -303,14 +305,11 @@ async function renderText(
   directory: string,
 ): Promise<{ file: string; width: number; height: number }> {
   const style = clip.text!;
-  const family =
-    style.fontFamily.replace(/["'\\;\n\r]/g, "").trim() || "sans-serif";
-  const font = `${style.bold ? "bold " : ""}${style.fontSize}px "${family}", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Arial Unicode MS", sans-serif`;
+  // RESSOA (Fase 5): fonte, peso, itálico, espaçamento e sombra iguais aos do preview.
   const measurement = createCanvas(1, 1).getContext("2d");
-  measurement.font = font;
-  measurement.fontVariationSettings = `"wght" ${style.bold ? 700 : 400}`;
+  applyTextFont(measurement, style);
   const lines = style.text.split("\n");
-  const padding = Math.ceil(style.fontSize * 0.25 + style.strokeWidth);
+  const padding = Math.ceil(style.fontSize * 0.25 + style.strokeWidth) + shadowPadding(style);
   const width = Math.max(
     2,
     Math.ceil(
@@ -331,11 +330,10 @@ async function renderText(
     context.fillStyle = style.background;
     context.fillRect(0, 0, width, height);
   }
-  context.font = font;
+  applyTextFont(context, style);
   context.textAlign = style.align;
   context.textBaseline = "middle";
   context.fillStyle = style.color;
-  context.fontVariationSettings = `"wght" ${style.bold ? 700 : 400}`;
   context.strokeStyle = style.stroke;
   context.lineWidth = style.strokeWidth * 2;
   context.lineJoin = "round";
@@ -347,7 +345,9 @@ async function renderText(
         : width / 2;
   lines.forEach((line, index) => {
     const y = padding + lineHeight * (index + 0.5);
+    applyTextShadow(context, style);
     if (style.strokeWidth > 0) context.strokeText(line, x, y);
+    if (style.strokeWidth > 0) applyTextShadow(context, { ...style, shadow: undefined });
     context.fillText(line, x, y);
   });
   const file = path.join(

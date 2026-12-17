@@ -51,6 +51,14 @@ export interface TextStyle {
   bold: boolean;
   stroke: string;
   strokeWidth: number;
+  /** RESSOA (Fase 5): itálico (sintético se a fonte não for itálica). */
+  italic?: boolean;
+  /** RESSOA (Fase 5): peso 100–900 (fontes variáveis); sem isso, bold = 700 / normal = 400. */
+  weight?: number;
+  /** RESSOA (Fase 5): espaçamento entre letras, em fração do tamanho (ex.: -0.02). */
+  letterSpacing?: number;
+  /** RESSOA (Fase 5): sombra projetada (legibilidade sem caixa). */
+  shadow?: { color: string; blur: number; offsetY: number };
 }
 export interface Keyframe {
   id: string;

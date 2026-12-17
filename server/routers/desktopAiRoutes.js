@@ -5,6 +5,7 @@ const multer = require('multer');
 const { rateLimit } = require('express-rate-limit');
 const { getLicenseService, getLicenseRepository, LicenseError } = require('../licensing');
 const { createDesktopAiService, AiInputError } = require('../desktop/aiService');
+const { StudyInputError } = require('../desktop/captionStudy');
 
 // Ressoa Desktop (Fase 2b): IA para o app — transcrição e sugestão de cortes.
 // Autenticação = licença assinada do computador (Authorization: Ressoa <licença>) +
@@ -22,6 +23,7 @@ function getAiService() {
   const transcription = require('../services/transcription');
   const llmJson = require('../services/llmJsonService');
   const { createViralSelector } = require('../desktop/viralSelector');
+  const { createCaptionStudy } = require('../desktop/captionStudy');
   const { detectInformative } = require('../desktop/informativeDetector');
   /* eslint-enable global-require */
   const repo = getLicenseRepository();
@@ -32,6 +34,7 @@ function getAiService() {
     recordUsage: (row) => repo.recordUsage(row),
     transcriptionProvider: `${transcription.getEngine()}:${process.env.WHISPER_API_PROVIDER || 'groq'}`,
     detectInformative: (segments) => detectInformative(segments, llmJson),
+    studyCaptions: createCaptionStudy(llmJson),
   });
   return aiService;
 }
@@ -96,9 +99,22 @@ router.post('/suggest-clips', limiter(60), express.json({ limit: '4mb' }), requi
   }
 });
 
+// Fase 5c: estudo de referências de legenda (quadros em base64 — até 8 imagens de 1,5 MB).
+router.post('/study-captions', limiter(20), express.json({ limit: '14mb' }), requireLicense, async (req, res, next) => {
+  try {
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await getAiService().study({
+      auth: req.ressoaAuth, images: b.images, notes: b.notes, fonts: b.fonts, base: b.base,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Erros: os conhecidos com a mensagem para a pessoa; os internos só no log.
 router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
-  if (err instanceof LicenseError || err instanceof AiInputError) {
+  if (err instanceof LicenseError || err instanceof AiInputError || err instanceof StudyInputError) {
     res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }

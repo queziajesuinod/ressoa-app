@@ -3,6 +3,7 @@ import { createUpdateService } from "./updateCheck";
 import { createAppLicense, type LicenseState } from "./ressoa/license"; // RESSOA
 import { registerYoutubeIPC } from "./ressoa/youtube"; // RESSOA
 import { registerCutsIPC } from "./ressoa/cuts"; // RESSOA
+import { registerCaptionStudyIPC } from "./ressoa/captions/study"; // RESSOA (Fase 5c)
 import { apiBaseUrl as ressoaApiBaseUrl } from "./ressoa/config"; // RESSOA
 import { listTemplates, libraryTemplate, readTemplate, writeTemplate } from "./projectTemplates";
 import { validateTemplate } from "../src/core/projectTemplates";
@@ -53,6 +54,7 @@ import {
   systemFontFamilies,
   shutdownMediaTasks,
   registerBundledFont,
+  registerCaptionFonts,
 } from "./media";
 import { startExport, cancelExport, cancelAllExports, videoToolboxAvailable } from "./export";
 import { resolvePortableDocument, startPortablePackage, cancelPortablePackage, cancelPortablePackages, savePortableDocument } from "./portableProject";
@@ -1320,6 +1322,9 @@ void app.whenReady().then(async () => {
   registerBundledFont(
     path.join(app.getAppPath(), "public/fonts/NotoSansSC.ttf"),
   );
+  // RESSOA (Fase 5): fontes da legenda (instalado e desenvolvimento).
+  registerCaptionFonts(path.join(app.getAppPath().replace(/\.asar$/, ".asar.unpacked"), "dist/fonts/ressoa"));
+  registerCaptionFonts(path.join(app.getAppPath(), "public/fonts/ressoa"));
 
   try {
     const settings = JSON.parse(
@@ -1358,6 +1363,9 @@ void app.whenReady().then(async () => {
     isAllowedFile: (file: unknown): file is string =>
       typeof file === "string" && path.isAbsolute(file) && (allowedMedia.has(path.resolve(file)) || !!ressoaYoutube?.isDownloadedFile(file)),
   });
+  // RESSOA (Fase 5c): referências de legenda estudadas pela IA (quadros tirados aqui, no computador).
+  const cuts = ressoaCuts;
+  registerCaptionStudyIPC({ handle, getWindow: () => window, postJson: (...args) => cuts.postJson(...args) });
   uiLanguage = app.getLocale().toLowerCase().startsWith("zh") ? "zh-CN" : "en";
   updateApplicationMenu();
   createWindow();

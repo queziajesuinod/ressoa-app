@@ -80,7 +80,7 @@ function sanitizeExisting(input) {
  * }} deps
  */
 function createDesktopAiService({
-  transcribe, suggestClips, recordUsage, transcriptionProvider = null, detectInformative = null,
+  transcribe, suggestClips, recordUsage, transcriptionProvider = null, detectInformative = null, studyCaptions = null,
 }) {
   /** Avisos/vídeos informativos (IA de texto). Falhar aqui não impede os cortes. */
   async function informativeRanges(segments) {
@@ -162,7 +162,18 @@ function createDesktopAiService({
     );
   }
 
-  return Object.freeze({ transcribeAudio, suggest });
+  /** Fase 5c: a IA estuda referências de legenda e devolve um modelo. Uso = nº de imagens. */
+  async function study({ auth, images, notes, fonts, base }) {
+    if (!studyCaptions) throw new AiInputError('O estudo de referências não está disponível neste servidor.');
+    const count = Array.isArray(images) ? images.length : 0;
+    return track(
+      auth,
+      (r) => ({ action: 'study_captions', provider: r ? r.provider : null, units: count, unit: 'images' }),
+      () => studyCaptions({ images, notes, fonts, base }),
+    );
+  }
+
+  return Object.freeze({ transcribeAudio, suggest, study });
 }
 
 module.exports = {

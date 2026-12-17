@@ -655,6 +655,16 @@ export function validateProject(input: unknown): Project {
       num(text.strokeWidth, "描边宽度", 0, 100);
       choice(text.align, ["left", "center", "right"], "文字对齐");
       bool(text.bold, "粗体");
+      // RESSOA (Fase 5): campos opcionais da legenda.
+      if (text.italic !== undefined) bool(text.italic, "itálico");
+      if (text.weight !== undefined) num(text.weight, "peso da fonte", 100, 1000);
+      if (text.letterSpacing !== undefined) num(text.letterSpacing, "espaçamento entre letras", -0.2, 0.5);
+      if (text.shadow !== undefined) {
+        const shadow = object(text.shadow, "sombra");
+        color(shadow.color, "cor da sombra");
+        num(shadow.blur, "desfoque da sombra", 0, 200);
+        num(shadow.offsetY, "deslocamento da sombra", -200, 200);
+      }
     } else {
       if (
         !asset ||

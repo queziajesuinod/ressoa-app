@@ -7,7 +7,7 @@ import { findMediaTool } from "../../mediaTools";
 import { runProcess } from "../youtube/process";
 import { installWhisper, transcribeLocal, whisperStatus } from "../whisper";
 import { wordsToSegments } from "../whisper/whisperParse";
-import { addSuggested, parseSaved, withoutSuggested, type SavedVideo, type SuggestedCut } from "./videoStore";
+import { addSuggested, parseEdits, parseSaved, withoutSuggested, type SavedVideo, type SuggestedCut } from "./videoStore";
 import { classifySeconds, createTimeMap, readFrameLevels, speechRegions, speechSelectFilter, subtractRanges, type TimeRange } from "./speechDetect";
 
 // RESSOA (Fase 2b): gera os cortes de um vídeo baixado.
@@ -253,6 +253,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
       await saveVideo({
         version: 2, assetPath: request.filepath, videoType: request.videoType, title: request.title, duration: request.duration,
         language: transcript.language ?? null, words, segments, speech, suggested: cuts,
+        edits: (await loadVideo(request.filepath))?.edits ?? parseEdits(null), // mantém as edições da legenda
       });
       return { language: transcript.language ?? null, words, cuts: publicCuts(cuts), speech };
     } finally {
@@ -264,7 +265,18 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
   handle("ressoa:transcript-load", async (videoPath: unknown) => {
     if (!isAllowedFile(videoPath)) throw new Error("Vídeo não autorizado.");
     const saved = await loadVideo(videoPath);
-    return saved ? { assetPath: videoPath, videoType: saved.videoType, words: saved.words } : null;
+    return saved ? { assetPath: videoPath, videoType: saved.videoType, words: saved.words, edits: saved.edits } : null;
+  });
+
+  // Fase 5: destaques ligados/desligados e correções de palavras (valem em todos os cortes do vídeo).
+  handle("ressoa:transcript-edits", async (input: unknown) => {
+    const r = (input && typeof input === "object" ? input : {}) as { filepath?: unknown; edits?: unknown };
+    if (!isAllowedFile(r.filepath)) throw new Error("Vídeo não autorizado.");
+    const saved = await loadVideo(r.filepath);
+    if (!saved) throw new Error("Este vídeo ainda não foi transcrito.");
+    const edits = parseEdits(r.edits);
+    await saveVideo({ ...saved, edits });
+    return edits;
   });
 
   // "Mais cortes": novos trechos do MESMO vídeo, sem repetir nenhum já sugerido (nem apagado).
@@ -307,6 +319,18 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
   return {
     cancelActive() {
       active?.abort();
+    },
+    /** Chamada autenticada ao servidor do Ressoa (licença deste computador) — usada por outros módulos. */
+    async postJson(pathname: string, body: unknown, timeoutMs: number, signal: AbortSignal): Promise<unknown> {
+      const creds = credentials();
+      if (!creds) throw new Error("Ative o Ressoa com o seu token de acesso para usar esta função.");
+      const base = apiBaseUrl();
+      if (!base) throw new Error("Esta versão do Ressoa está sem a configuração do servidor.");
+      return call(creds, base, pathname, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }, timeoutMs, signal);
     },
   };
 }

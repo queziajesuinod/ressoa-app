@@ -21,6 +21,30 @@ export interface SavedVideo {
   speech: Range[];
   /** Tudo que a IA já sugeriu para este vídeo, inclusive cortes que a pessoa apagou. */
   suggested: SuggestedCut[];
+  /** Fase 5: edições da legenda (chave = início da palavra no vídeo, "12.34"). */
+  edits: CaptionEdits;
+}
+
+export interface CaptionEdits {
+  emphasisOn: string[];
+  emphasisOff: string[];
+  corrections: Record<string, string>;
+}
+
+const MAX_EDIT_KEYS = 5000;
+const KEY = /^\d{1,6}\.\d{2}$/;
+
+/** Valida as edições vindas da tela (chaves de tempo, textos curtos). */
+export function parseEdits(input: unknown): CaptionEdits {
+  const e = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const keys = (v: unknown) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && KEY.test(k)).slice(0, MAX_EDIT_KEYS) : []);
+  const corrections: Record<string, string> = {};
+  if (e.corrections && typeof e.corrections === "object") {
+    for (const [k, v] of Object.entries(e.corrections as Record<string, unknown>).slice(0, MAX_EDIT_KEYS)) {
+      if (KEY.test(k) && typeof v === "string" && v.trim() && v.length <= 60) corrections[k] = v.trim();
+    }
+  }
+  return { emphasisOn: keys(e.emphasisOn), emphasisOff: keys(e.emphasisOff), corrections };
 }
 
 /** O serviço aceita até 300 cortes já sugeridos por vídeo. */
@@ -49,6 +73,7 @@ export function parseSaved(data: unknown, assetPath: string): SavedVideo | null 
     suggested: Array.isArray(d.suggested)
       ? (d.suggested as SuggestedCut[]).filter(isRange).map((s) => ({ start: s.start, end: s.end, title: text(s.title, 200), hook: text(s.hook, 300) }))
       : [],
+    edits: parseEdits(d.edits),
   };
 }
 
