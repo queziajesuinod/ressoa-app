@@ -3,15 +3,17 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { fileURLToPath } = require('url');
 const {
-  ipcMain, dialog, shell, BrowserWindow,
+  app, ipcMain, dialog, shell, BrowserWindow,
 } = require('electron');
 const binaries = require('./binaries');
 const { loadSettings, saveSettings } = require('./settings');
 const { buildDownloadArgs } = require('./ytdlp/args');
 const { startDownload } = require('./downloader');
+const { createAppLicense } = require('./license');
 
 // Canais IPC da tela local. Toda chamada:
 //  - só é aceita vinda da página local do app (nunca de conteúdo remoto);
+//  - exige licença ativa, exceto os canais de licença e app:info (checado AQUI, não na tela);
 //  - devolve um envelope { ok, data } | { ok: false, error } (mensagem limpa p/ a UI).
 
 const RENDERER_PATH = path.join(__dirname, '..', 'renderer', 'index.html');
@@ -19,7 +21,10 @@ const MAX_URL_LENGTH = 2048;
 // Caminhos só mudam pelos diálogos nativos, nunca por patch vindo da página.
 const DIALOG_ONLY_KEYS = ['outputDir', 'cookiesFile'];
 
+const NEEDS_LICENSE = 'Ative o Ressoa com o seu token de acesso para usar esta função.';
+
 let active = null; // download em andamento ou em preparação (um por vez)
+let license = null; // gerenciador de licença (criado em registerIpc)
 const completedFiles = new Set(); // só estes caminhos podem ser abertos no Explorer/Finder
 
 const samePath = (a, b) => (process.platform === 'win32'
@@ -27,18 +32,31 @@ const samePath = (a, b) => (process.platform === 'win32'
   : path.resolve(a) === path.resolve(b));
 
 // Compara CAMINHOS (não strings de URL): imune a diferenças de percent-encoding.
-function isTrusted(event) {
+function isRendererUrl(rawUrl) {
   try {
-    const url = new URL(event.senderFrame.url);
+    const url = new URL(rawUrl);
     return url.protocol === 'file:' && samePath(fileURLToPath(url), RENDERER_PATH);
   } catch (_) {
     return false;
   }
 }
 
-function handle(channel, fn) {
+function isTrusted(event) {
+  return Boolean(event.senderFrame) && isRendererUrl(event.senderFrame.url);
+}
+
+/** Avisa só as janelas com a tela local (nunca a janela da web remota). */
+function broadcastLicense(state) {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    const { webContents } = win;
+    if (!webContents.isDestroyed() && isRendererUrl(webContents.getURL())) webContents.send('license:changed', state);
+  });
+}
+
+function handle(channel, fn, { requiresLicense = true } = {}) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (!isTrusted(event)) return { ok: false, error: 'Origem não autorizada.' };
+    if (requiresLicense && !(license && license.isActive())) return { ok: false, error: NEEDS_LICENSE };
     try {
       return { ok: true, data: await fn(event, ...args) };
     } catch (err) {
@@ -107,13 +125,29 @@ async function pick(event, options) {
   return canceled || !filePaths.length ? null : filePaths[0];
 }
 
+function registerLicenseIpc() {
+  const open = { requiresLicense: false };
+  handle('license:status', () => license.getState(), open);
+  handle('license:activate', (_e, accessToken) => {
+    if (typeof accessToken !== 'string' || accessToken.length > 64) throw new Error('Token de acesso inválido.');
+    return license.activate(accessToken);
+  }, open);
+  handle('license:deactivate', () => {
+    if (active) throw new Error('Espere o download terminar para desativar este computador.');
+    return license.deactivate();
+  }, open);
+}
+
 function registerIpc() {
+  license = createAppLicense(broadcastLicense);
+  registerLicenseIpc();
   handle('app:info', async () => ({
     platform: process.platform,
     arch: process.arch,
     electron: process.versions.electron,
+    appVersion: app.getVersion(),
     tools: await binaries.toolVersions(),
-  }));
+  }), { requiresLicense: false });
   handle('settings:get', () => loadSettings());
   handle('settings:set', (_e, patch) => {
     const safe = patch && typeof patch === 'object' ? { ...patch } : {};
@@ -157,4 +191,17 @@ function startBackgroundUpdate() {
   });
 }
 
-module.exports = { registerIpc, startBackgroundUpdate, cancelActive };
+/** Carrega a licença salva e começa as renovações (chamar depois de registerIpc). */
+function initLicense() {
+  return license.init().catch((err) => {
+    console.error('[ressoa] falha ao carregar a licença:', err.message);
+  });
+}
+
+function stopLicense() {
+  if (license) license.stop();
+}
+
+module.exports = {
+  registerIpc, startBackgroundUpdate, cancelActive, initLicense, stopLicense,
+};

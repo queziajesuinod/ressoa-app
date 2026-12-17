@@ -2,9 +2,11 @@ const path = require('path');
 const {
   app, BrowserWindow, Menu, shell, dialog, session,
 } = require('electron');
-const { registerIpc, startBackgroundUpdate, cancelActive } = require('./ipc');
+const {
+  registerIpc, startBackgroundUpdate, cancelActive, initLicense, stopLicense,
+} = require('./ipc');
 
-// Ressoa Desktop — Fase 0 (spike). Janela principal = tela local de download.
+// Ressoa Desktop. Janela principal = tela local (ativação por token + download).
 // Menu "Abrir Ressoa Web" carrega a UI web atual (RESSOA_WEB_URL) numa janela SEM
 // acesso às APIs locais — a integração das duas fica para a Fase 1.
 
@@ -116,6 +118,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     Menu.setApplicationMenu(buildMenu());
     registerIpc();
+    initLicense();
     createMainWindow();
     startBackgroundUpdate();
 
@@ -125,7 +128,10 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // O yt-dlp roda em grupo de processos próprio (mac/Linux): não deixa download órfão.
-  app.on('before-quit', cancelActive);
+  app.on('before-quit', () => {
+    cancelActive();
+    stopLicense();
+  });
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();

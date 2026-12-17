@@ -152,6 +152,68 @@ function bind() {
   api.onDownloadEvent(onDownloadEvent);
 }
 
+// ---------- licença (o processo principal decide; a tela só mostra) ----------
+
+let wasActive = false;
+
+function fmtDate(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
+}
+
+function renderLicense(state) {
+  const status = state && state.status;
+  const isActive = status === 'active';
+  show($('license-checking'), !status || status === 'checking');
+  show($('activation'), status === 'inactive' || status === 'misconfigured');
+  show($('app-content'), isActive);
+  show($('license-badge'), isActive);
+  if (isActive) {
+    $('license-plan').textContent = `Plano ${state.planName}`;
+    $('license-until').textContent = state.paidUntil ? `pago até ${fmtDate(state.paidUntil)}` : '';
+    if (!wasActive) loadEnv(); // carrega preferências e ambiente só com licença ativa
+  } else if (status) {
+    $('activation-message').textContent = state.message || 'Ative o Ressoa com o token de acesso recebido por e-mail.';
+    const blocked = status === 'misconfigured';
+    $('access-token').disabled = blocked;
+    $('btn-activate').disabled = blocked;
+  }
+  wasActive = isActive;
+}
+
+async function onActivate(event) {
+  event.preventDefault();
+  const token = $('access-token').value.trim();
+  if (!token) return;
+  show($('activation-error'), false);
+  $('btn-activate').disabled = true;
+  $('btn-activate').textContent = 'Ativando…';
+  try {
+    renderLicense(await api.activateLicense(token));
+    $('access-token').value = '';
+  } catch (err) {
+    $('activation-error').textContent = err && err.message ? err.message : String(err);
+    show($('activation-error'), true);
+  } finally {
+    $('btn-activate').disabled = false;
+    $('btn-activate').textContent = 'Ativar';
+  }
+}
+
+async function onDeactivate() {
+  const ok = window.confirm('Desativar o Ressoa neste computador? A vaga do seu plano fica livre para outro computador.');
+  if (!ok) return;
+  try {
+    renderLicense(await api.deactivateLicense());
+  } catch (err) {
+    showError(err);
+  }
+}
+
 bind();
-api.getSettings().then(renderSettings).catch(showError);
-loadEnv();
+$('activation-form').addEventListener('submit', onActivate);
+$('btn-deactivate').addEventListener('click', onDeactivate);
+api.onLicenseChange(renderLicense);
+api.licenseStatus().then(renderLicense).catch((err) => {
+  renderLicense({ status: 'inactive', message: err && err.message ? err.message : String(err) });
+});

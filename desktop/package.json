@@ -1,9 +1,13 @@
 {
   "name": "ressoa-desktop",
   "version": "0.0.1",
-  "description": "Ressoa Desktop (Fase 0 - spike): download local do YouTube com ffmpeg e Deno embarcados.",
+  "description": "Ressoa Desktop: download e edição locais, com acesso liberado por token de acesso.",
   "private": true,
   "main": "src/main/main.js",
+  "ressoa": {
+    "apiUrl": "http://localhost:3010",
+    "licensePublicKey": ""
+  },
   "scripts": {
     "start": "electron .",
     "test": "node --test test/"

@@ -35,6 +35,8 @@
     "smoke:whisper-chunking": "node ./server/scripts/smokeWhisperChunking.js",
     "smoke:clip-render": "node ./server/scripts/smokeClipRender.js",
     "smoke:forgot-password": "node ./server/scripts/smokeForgotPassword.js",
+    "test:server": "node --test server/test/",
+    "license": "node ./server/scripts/licenseAdmin.js",
     "control:migrate": "sequelize-cli db:migrate",
     "control:migrate:undo": "sequelize-cli db:migrate:undo",
     "lint": "npm run lint:js",

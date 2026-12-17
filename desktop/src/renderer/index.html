@@ -7,12 +7,34 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header>
-    <h1>Ressoa Desktop</h1>
-    <p class="muted">Fase 0 · download local do YouTube (sem servidor)</p>
+  <header class="topbar">
+    <div>
+      <h1>Ressoa Desktop</h1>
+      <p class="muted">Download e edição no seu computador</p>
+    </div>
+    <div id="license-badge" class="license-badge hidden">
+      <span id="license-plan" class="plan"></span>
+      <span id="license-until" class="muted"></span>
+      <button id="btn-deactivate" type="button" class="link">Desativar este computador</button>
+    </div>
   </header>
 
-  <main>
+  <section id="activation" class="activation hidden" aria-labelledby="activation-title">
+    <div class="card activation-card">
+      <h2 id="activation-title">Ativar Ressoa</h2>
+      <p id="activation-message" class="muted">Ative o Ressoa com o token de acesso recebido por e-mail.</p>
+      <form id="activation-form" class="row">
+        <label for="access-token" class="sr-only">Token de acesso</label>
+        <input id="access-token" type="text" placeholder="RSSA-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="64">
+        <button id="btn-activate" type="submit" class="primary">Ativar</button>
+      </form>
+      <p id="activation-error" class="error hidden" role="alert"></p>
+    </div>
+  </section>
+
+  <p id="license-checking" class="checking muted">Verificando a licença…</p>
+
+  <main id="app-content" class="hidden">
     <section class="card">
       <h2>Baixar vídeo</h2>
       <form id="download-form" class="row">

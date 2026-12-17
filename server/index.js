@@ -12,14 +12,22 @@ const videoClipRouter = require('./routers/videoClipRoutes');
 const videoAnalysisRouter = require('./routers/videoAnalysisRoutes');
 const youtubeHelperRouter = require('./routers/youtubeHelperRoutes');
 const youtubePublicRouter = require('./routers/youtubePublicRoutes');
+const desktopLicenseRouter = require('./routers/desktopLicenseRoutes');
 const autenticado = require('./middlewares/autenticado');
 const tenantContext = require('./middlewares/tenantContext');
 
 const app = express();
+// Atras de proxy/CDN, informe QUANTOS saltos de proxy existem (ex.: TRUST_PROXY=1). Sem isso o
+// rate limit enxerga todo mundo com o IP do proxy e um atacante bloqueia a ativacao de todos.
+const trustProxyHops = Number.parseInt(process.env.TRUST_PROXY || '0', 10);
+if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) app.set('trust proxy', trustProxyHops);
 app.use(cors());
 // gzip nas respostas: JSON de transcrição/listas é texto e comprime muito (menos latência
 // de download). Streams de vídeo/áudio (Content-Range) o próprio compression já ignora.
 app.use(compression());
+// Ressoa Desktop: ativacao por token e renovacao da licenca (publicas, com rate limit).
+// Montado ANTES do parser global: corpo pequeno (16 KB), nao 5 MB.
+app.use('/api/desktop', desktopLicenseRouter);
 app.use(express.json({ limit: '5mb' }));
 
 // Rotas

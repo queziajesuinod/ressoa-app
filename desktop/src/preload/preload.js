@@ -17,6 +17,10 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('ressoaDesktop', {
   info: () => call('app:info'),
+  licenseStatus: () => call('license:status'),
+  activateLicense: (accessToken) => call('license:activate', accessToken),
+  deactivateLicense: () => call('license:deactivate'),
+  onLicenseChange: (callback) => subscribe('license:changed', callback),
   getSettings: () => call('settings:get'),
   setSettings: (patch) => call('settings:set', patch),
   pickCookiesFile: () => call('dialog:pickCookiesFile'),

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "reacut",
+  "version": "0.9.1",
+  "description": "Native video editing in the desktop side panel with local ReaCut MCP tools. Requires ReaCut 0.9.1+.",
+  "author": {
+    "name": "ReaCut contributors"
+  },
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ReaCut",
+        "shortDescription": "在 Codex 右侧剪辑本地视频",
+        "longDescription": "在侧栏直接打开 ReaCut 的播放器、素材、属性和多轨时间线。可以直接输入中文并在本机导出；Codex 与 ChatGPT 可通过 MCP 读取项目和进行可撤销的批量编辑。需要本机 ReaCut 0.9.1+。",
+        "developerName": "ReaCut contributors",
+        "category": "Productivity",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png",
+        "defaultPrompt": [
+          "用 ReaCut 在右侧打开视频编辑器。",
+          "用 ReaCut 剪辑我选定的本地素材，保留可编辑项目。"
+        ]
+      }
+    }
+  }
+}
