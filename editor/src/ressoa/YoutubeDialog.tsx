@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { RessoaSurface } from "./workspace/RessoaSurface";
 import { X } from "lucide-react";
 import { VIDEO_TYPES, VIDEO_TYPE_LABELS, type VideoType } from "./cuts/cutStyles";
 import type { MediaAsset } from "../core/types";
@@ -30,9 +31,15 @@ const CUT_STAGES: Record<CutsProgressEvent["stage"], string> = {
   transcribe: "Transcrevendo só os momentos de fala (pode levar alguns minutos)…",
   suggest: "Escolhendo os melhores trechos…",
 };
-function cutStageText(ev: CutsProgressEvent | null): string {
-  if (!ev) return "Preparando os cortes…";
-  const base = CUT_STAGES[ev.stage];
+/** "Já é um corte": as etapas dizem o que acontece de verdade (não separa canto, não escolhe trechos). */
+const TRANSCRIBE_STAGES: Partial<Record<CutsProgressEvent["stage"], string>> = {
+  speech: "Medindo as pausas e o volume da fala…",
+  transcribe: "Transcrevendo o vídeo (pode levar alguns minutos)…",
+};
+
+function cutStageText(ev: CutsProgressEvent | null, goal: Goal = "cortes"): string {
+  if (!ev) return goal === "legendar" ? "Preparando a transcrição…" : "Preparando os cortes…";
+  const base = (goal === "legendar" ? TRANSCRIBE_STAGES[ev.stage] : undefined) ?? CUT_STAGES[ev.stage];
   return typeof ev.percent === "number" && ev.percent > 0 ? `${base} ${ev.percent}%` : base;
 }
 
@@ -46,14 +53,18 @@ function transcriptionHint(mode: CutsTranscription, status: WhisperStatus | null
 const MIN_CUTS = 1;
 const MAX_CUTS = 20;
 
+/** "cortes" = a IA escolhe os trechos; "legendar" = o vídeo já é um corte: só transcreve para legenda e edição. */
+type Goal = "cortes" | "legendar";
+
 type Prefs = Pick<YoutubeDownloadRequest, "maxHeight" | "cookiesMode"> & {
   browser: YoutubeBrowser;
   cutsEnabled: boolean;
+  goal: Goal;
   videoType: VideoType;
   count: number;
   transcription: CutsTranscription;
 };
-const DEFAULT_PREFS: Prefs = { maxHeight: 1080, cookiesMode: "none", browser: "firefox", cutsEnabled: true, videoType: "culto", count: 5, transcription: "local" };
+const DEFAULT_PREFS: Prefs = { maxHeight: 1080, cookiesMode: "none", browser: "firefox", cutsEnabled: true, goal: "cortes", videoType: "culto", count: 5, transcription: "local" };
 
 const platform = /Windows/i.test(navigator.userAgent) ? "win" : /Mac/i.test(navigator.userAgent) ? "mac" : "linux";
 
@@ -67,6 +78,7 @@ function loadPrefs(): Prefs {
       cookiesMode: saved.cookiesMode === "browser" ? "browser" : "none",
       browser: BROWSERS.some((b) => b.value === saved.browser) ? saved.browser! : DEFAULT_PREFS.browser,
       cutsEnabled: typeof saved.cutsEnabled === "boolean" ? saved.cutsEnabled : DEFAULT_PREFS.cutsEnabled,
+      goal: saved.goal === "legendar" ? "legendar" : "cortes",
       videoType: (VIDEO_TYPES as readonly string[]).includes(saved.videoType as string) ? saved.videoType! : DEFAULT_PREFS.videoType,
       count: Number.isFinite(saved.count) ? clampCount(saved.count!) : DEFAULT_PREFS.count,
       transcription: saved.transcription === "cloud" ? "cloud" : "local",
@@ -117,12 +129,24 @@ export interface CutsSource {
   asset?: MediaAsset;
 }
 
-export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, confirmNewProject, projectVideos, importVideo }: {
+/** Transcrição pronta de um vídeo que já é um corte. */
+export interface TranscribedVideo {
+  language: string | null;
+  words: { word: string; start: number; end: number }[];
+  speech: { start: number; end: number }[];
+  silences: { start: number; end: number }[];
+}
+
+export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTranscribed, confirmNewProject, projectVideos, importVideo, embedded }: {
   onClose: () => void;
+  /** Desenha como painel fixo (etapa do trilho) em vez de janela. */
+  embedded?: boolean;
   /** Só baixar: recebe o arquivo para importar no projeto atual. */
   onDownloaded: (result: YoutubeDownloadResult) => Promise<void>;
   /** Cortes prontos: monta e abre o projeto novo (1 timeline por corte). */
   onCutsReady: (input: { source: CutsSource; cuts: CutsResult; videoType: VideoType; requested: number }) => Promise<void>;
+  /** "Já é um corte": transcrição pronta — monta o projeto 9:16 com o vídeo inteiro e vai para a Legenda. */
+  onTranscribed: (input: { source: CutsSource; transcript: TranscribedVideo }) => Promise<void>;
   /** Pergunta se pode trocar o projeto aberto (alterações não salvas). */
   confirmNewProject: () => boolean;
   /** Vídeos já na biblioteca do projeto aberto (ex.: baixados em outro momento). */
@@ -168,7 +192,10 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
   }
 
-  const wantsCuts = source !== "youtube" || prefs.cutsEnabled;
+  // Algo além de só baixar: gerar cortes ou (já é um corte) transcrever para legendar.
+  const wantsWork = source !== "youtube" || prefs.cutsEnabled;
+  const goal: Goal = prefs.goal;
+  const wantsCuts = wantsWork && goal === "cortes";
   const canSubmit = source === "youtube" ? !!url.trim() : source === "project" ? !!projectAssetId : true;
 
   /** Resolve o vídeo de origem (baixa, escolhe no computador ou pega do projeto). */
@@ -201,7 +228,7 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!api || !canSubmit || busy || running.current) return;
-    if (wantsCuts && !confirmNewProject()) return;
+    if (wantsWork && !confirmNewProject()) return;
     running.current = true;
     setError("");
     setDownload(null);
@@ -215,6 +242,13 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
         return;
       }
       setPhase("cuts");
+      if (goal === "legendar") {
+        const transcript = await api.transcribeVideo({
+          filepath: picked.filepath, title: picked.title, duration: picked.duration, videoType: prefs.videoType, transcription,
+        });
+        await onTranscribed({ source: picked, transcript }); // ele mesmo leva para a Legenda (não fecha para "Cortes")
+        return;
+      }
       const count = clampCount(prefs.count);
       const cuts = await api.generateCuts({
         filepath: picked.filepath,
@@ -244,16 +278,15 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
   const indeterminate = phase !== "download" || percent === null || download?.type === "stage";
   const stageText = phase === "opening"
     ? "Abrindo o vídeo… (vídeos longos levam alguns minutos para preparar)"
-    : phase === "cuts" ? cutStageText(cutStage) : downloadText(download);
+    : phase === "cuts" ? cutStageText(cutStage, goal) : downloadText(download);
   const statusText = startedAt ? `${stageText} · ${fmtElapsed(now - startedAt)}` : stageText;
   const browserOptions = BROWSERS.filter((b) => b.platforms.includes(platform));
   const blockedCookies = platform === "win" && prefs.cookiesMode === "browser" && ["chrome", "edge", "brave"].includes(prefs.browser);
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
-      <section role="dialog" aria-modal="true" aria-label="Vídeo e cortes" className="modal ressoa-yt">
+    <RessoaSurface embedded={embedded} label="Vídeo e cortes" className="ressoa-yt" busy={busy} onClose={close}>
         <header>
-          <h2>Vídeo e cortes automáticos</h2>
+          <h2>Vídeo: cortes automáticos ou só legenda</h2>
           <button aria-label="Fechar" onClick={close}><X size={18} /></button>
         </header>
         <form className="modal-body ressoa-yt__body" onSubmit={handleSubmit}>
@@ -297,8 +330,18 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
             {source === "youtube" && (
               <label className="ressoa-yt__toggle">
                 <input type="checkbox" checked={prefs.cutsEnabled} onChange={(e) => updatePrefs({ cutsEnabled: e.target.checked })} />
-                <span>Gerar cortes automáticos (9:16, com legenda)</span>
+                <span>Depois de baixar: cortes ou legenda (sem isso, só baixa e importa)</span>
               </label>
+            )}
+            {wantsWork && (
+              <div className="ressoa-yt__types" role="radiogroup" aria-label="O que fazer com o vídeo">
+                <button type="button" role="radio" aria-checked={goal === "cortes"} className={goal === "cortes" ? "active" : ""} onClick={() => updatePrefs({ goal: "cortes" })}>
+                  Gerar cortes
+                </button>
+                <button type="button" role="radio" aria-checked={goal === "legendar"} className={goal === "legendar" ? "active" : ""} onClick={() => updatePrefs({ goal: "legendar" })}>
+                  Já é um corte: só legenda e edição
+                </button>
+              </div>
             )}
             {wantsCuts && (
               <>
@@ -355,6 +398,25 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
                 <p className="ressoa-yt__hint">Cria um projeto novo com um timeline por corte (35 s a 1 min, sem trechos de música) e mais um timeline com o vídeo completo já legendado, para cortes manuais. A escolha dos trechos usa a IA do Ressoa (precisa de internet).</p>
               </>
             )}
+            {wantsWork && goal === "legendar" && (
+              <>
+                <div className="ressoa-yt__field">
+                  <span>Transcrição</span>
+                  <div className="ressoa-yt__types" role="radiogroup" aria-label="Onde transcrever">
+                    <button type="button" role="radio" aria-checked={transcription === "local"} className={transcription === "local" ? "active" : ""}
+                      disabled={busy || (whisper !== null && !whisper.supported)} onClick={() => updatePrefs({ transcription: "local" })}>
+                      No computador (grátis)
+                    </button>
+                    <button type="button" role="radio" aria-checked={transcription === "cloud"} className={transcription === "cloud" ? "active" : ""}
+                      disabled={busy} onClick={() => updatePrefs({ transcription: "cloud" })}>
+                      Na nuvem (mais rápido)
+                    </button>
+                  </div>
+                </div>
+                <p className="ressoa-yt__hint">{transcriptionHint(transcription, whisper)}</p>
+                <p className="ressoa-yt__hint">Para um vídeo que já está cortado: transcreve o vídeo inteiro (sem escolher trechos) e cria um projeto 9:16 com ele e a legenda simples. Depois é só escolher o estilo na Legenda e os efeitos na Edição.</p>
+              </>
+            )}
           </fieldset>
 
           {source === "youtube" && <div className="ressoa-yt__row">
@@ -399,13 +461,14 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, conf
             <button type="button" onClick={close}>{busy ? "Cancelar" : "Fechar"}</button>
             <button type="submit" className="primary" disabled={busy || !canSubmit}>
               {busy ? "Trabalhando…"
-                : source === "file" ? "Escolher vídeo e gerar cortes"
-                  : source === "project" ? "Gerar cortes"
-                    : prefs.cutsEnabled ? "Baixar e gerar cortes" : "Baixar e importar"}
+                : goal === "legendar" && wantsWork
+                  ? source === "file" ? "Escolher vídeo e transcrever" : source === "project" ? "Transcrever" : "Baixar e transcrever"
+                  : source === "file" ? "Escolher vídeo e gerar cortes"
+                    : source === "project" ? "Gerar cortes"
+                      : prefs.cutsEnabled ? "Baixar e gerar cortes" : "Baixar e importar"}
             </button>
           </footer>
         </form>
-      </section>
-    </div>
+    </RessoaSurface>
   );
 }

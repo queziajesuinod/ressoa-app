@@ -2,8 +2,10 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { RessoaLicenseState } from "./types";
 import "./ressoa.css";
 import { preloadCaptionFonts } from "./captions/textFont";
+import { loadComputerFonts } from "./captions/userFonts";
 
 void preloadCaptionFonts(); // RESSOA (Fase 5): fontes da legenda prontas para o preview
+void loadComputerFonts(); // RESSOA: fontes adicionadas pela pessoa registradas para o preview
 
 // RESSOA: o editor só monta depois da 1ª ativação. Se a licença cair com o app aberto
 // (token bloqueado, vencida sem internet), a tela de ativação cobre o editor sem desmontá-lo:

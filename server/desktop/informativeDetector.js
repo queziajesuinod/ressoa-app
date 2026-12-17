@@ -37,6 +37,8 @@ const SYSTEM = [
   '- pedidos e momentos de oferta/dízimo; vinhetas e propagandas.',
   'NÃO marque a pregação/palestra/aula/conversa principal, testemunhos, orações ou leitura bíblica.',
   'Use os tempos exatos da transcrição. Na dúvida, NÃO marque. Se não houver nada, devolva lista vazia.',
+  // Provedores sem tool-use (Groq/Gemini) só sabem o formato por aqui (o Groq exige a palavra "json").
+  'RESPOSTA: só um objeto json válido, sem markdown: {"ranges":[{"start":number,"end":number,"kind":"aviso"|"video_informativo"|"anuncio"|"oferta"|"vinheta"}]}',
 ].join('\n');
 
 function fmt(sec) {

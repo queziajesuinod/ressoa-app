@@ -83,13 +83,15 @@ describe("languageStore Preferences & Fallbacks", () => {
 });
 
 describe("system language selection", () => {
-  it("uses supported OS languages with English as the safe fallback", () => {
-    expect(detectLanguage(["en-GB"])).toBe("en");
+  // RESSOA: o padrão é português; inglês do sistema não troca o idioma do app.
+  it("uses supported OS languages with Portuguese as the safe fallback", () => {
+    expect(detectLanguage(["en-GB"])).toBe("pt-BR");
+    expect(detectLanguage(["pt-PT"])).toBe("pt-BR");
     expect(detectLanguage(["zh-Hans-CN"])).toBe("zh-CN");
     expect(detectLanguage(["tr-TR"])).toBe("tr");
     expect(detectLanguage(["fr-FR", "zh-Hans-CN", "en-US"])).toBe("zh-CN");
-    expect(detectLanguage(["fr-FR"])).toBe("en");
-    expect(detectLanguage([])).toBe("en");
+    expect(detectLanguage(["fr-FR"])).toBe("pt-BR");
+    expect(detectLanguage([])).toBe("pt-BR");
   });
   it("resumes following the system after a manual choice", () => {
     const systemLanguages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-CN"]);
@@ -103,7 +105,7 @@ describe("system language selection", () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBe('"system"');
     systemLanguages.mockReturnValue(["fr-FR"]);
     store.refreshSystemLanguage();
-    expect(useLanguageStore.getState()).toMatchObject({ preference: "system", language: "en" });
+    expect(useLanguageStore.getState()).toMatchObject({ preference: "system", language: "pt-BR" });
     vi.restoreAllMocks();
   });
   it("switches even when storage is unavailable and ignores invalid values", () => {

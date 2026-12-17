@@ -16,6 +16,7 @@ import {
   Download,
   FilePlus2,
   Captions,
+  Clapperboard,
   FolderOpen,
   Info,
   Keyboard,
@@ -67,15 +68,36 @@ import AssistantPanel from "./components/AssistantPanel";
 import AssetLibrary from "./components/AssetLibrary";
 import { RESSOA_CODEX_AGENT_ENABLED } from "./ressoa/flags"; // RESSOA
 import YoutubeDialog from "./ressoa/YoutubeDialog"; // RESSOA: baixar do YouTube
-import { buildCutsProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA (Fase 2b)
+import { buildCutsProject, buildSingleCutProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA (Fase 2b) + "já é um corte"
 import { recaptionTimeline, timelineVideoPath } from "./ressoa/cuts/recaption"; // RESSOA (Fase 2b)
 import { appendCutsToProject } from "./ressoa/cuts/buildCutsProject"; // RESSOA: "Mais cortes"
 import { MoreCutsDialog } from "./ressoa/cuts/MoreCutsDialog"; // RESSOA: "Mais cortes"
 import { CaptionStudio } from "./ressoa/captions/CaptionStudio"; // RESSOA (Fase 5)
+import { TranscribeHere } from "./ressoa/workspace/TranscribeHere"; // RESSOA: "já é um corte" pela Mídia
+import { levelAudio } from "./ressoa/edit/levels"; // RESSOA: níveis medidos (voz igual, trilha 13 dB abaixo)
+import { findFaceZones } from "./ressoa/captions/faceAvoid"; // RESSOA: legenda longe do rosto
 import { applyStyleToProject, canvasMeasure, deleteSavedTemplate, loadProjectStyle, loadSavedTemplates, saveProjectStyle, saveTemplate } from "./ressoa/captions/applyStyle"; // RESSOA (Fase 5)
 import { timelineWords, type CaptionWord } from "./ressoa/captions/engine"; // RESSOA (Fase 5)
 import { preloadCaptionFonts } from "./ressoa/captions/textFont"; // RESSOA (Fase 5)
 import type { CaptionEditsData } from "./ressoa/types"; // RESSOA (Fase 5)
+import type { StyleScope } from "./ressoa/captions/applyStyle"; // RESSOA
+import type { CaptionTemplate } from "./ressoa/captions/templates"; // RESSOA
+import { EditStudio } from "./ressoa/edit/EditStudio"; // RESSOA (Fase 6)
+import { RessoaRail, type RessoaStep } from "./ressoa/workspace/RessoaRail"; // RESSOA: trilho de etapas
+import { CutsPanel } from "./ressoa/workspace/CutsPanel"; // RESSOA
+import { PublishPanel } from "./ressoa/workspace/PublishPanel"; // RESSOA
+import { RessoaEmpty } from "./ressoa/workspace/RessoaEmpty"; // RESSOA
+import { useRessoaVideo } from "./ressoa/workspace/useRessoaVideo"; // RESSOA
+import { cutCards, loadCutStatuses, saveCutStatus, type CutStatus } from "./ressoa/workspace/cuts"; // RESSOA
+import { publishCuts } from "./ressoa/workspace/publish"; // RESSOA
+import { applyEditToProject, loadProjectEdit, saveProjectEdit } from "./ressoa/edit/applyEdit"; // RESSOA (Fase 6)
+import { accentColor } from "./ressoa/edit/transitions"; // RESSOA (Fase 6b)
+import { prepareOverlays } from "./ressoa/edit/overlayAssets"; // RESSOA (Fase 7)
+import { cleanContent, cleanProject, findRemovals, wordsInClips } from "./ressoa/cuts/cleanSpeech"; // RESSOA (Fase 8)
+import { applyPiecesToContent, type PlacedPiece } from "./ressoa/edit/pieces"; // RESSOA (Fase 8)
+import { timelineContent } from "./core/projectTimelines"; // RESSOA (Fase 8)
+import { soundsInUse } from "./ressoa/edit/sounds";
+import { effectiveMusicPick, loadMusicPick, musicPickGain, musicPickName, resolveMusicPick, saveMusicPick } from "./ressoa/edit/musicPick";
 import type { BuiltinAsset } from "./core/builtinAssets";
 import MediaLibrary from "./components/MediaLibrary";
 import SourcePreview from "./components/SourcePreview";
@@ -530,12 +552,16 @@ export default function App() {
   const s = useEditorStore();
   const previewProxies = usePreviewProxies(s.project);
   const [speechMode, setSpeechMode] = useState<"asr" | "tts" | null>(null);
-  const [youtubeOpen, setYoutubeOpen] = useState(false); // RESSOA
+  // RESSOA: etapas do trilho (Vídeo, Cortes, Legenda, Edição, Publicar, Ferramentas).
+  const [ressoaStep, setRessoaStep] = useState<RessoaStep>(() => (window.ressoaAPI ? "cortes" : "ferramentas"));
+  const [cutStatuses, setCutStatuses] = useState<Record<string, CutStatus>>({});
+  const publishCancel = useRef(false);
+  const publishJob = useRef<string | null>(null);
+  const rv = useRessoaVideo(s.project); // RESSOA: vídeo do corte aberto + transcrição
+  useEffect(() => { setCutStatuses(loadCutStatuses(s.project.id)); }, [s.project.id]);
+  const ressoaCards = useMemo(() => cutCards(s.project, cutStatuses), [s.project, cutStatuses]);
   const [moreCutsAsset, setMoreCutsAsset] = useState<MediaAsset | null>(null); // RESSOA: "Mais cortes"
-  // RESSOA (Fase 5): tela Legendas (estilo em massa + palavras).
-  const [captionStudio, setCaptionStudio] = useState<{
-    asset: MediaAsset; transcript: { word: string; start: number; end: number }[]; edits: CaptionEditsData; words: CaptionWord[];
-  } | null>(null);
+  const [retranscribing, setRetranscribing] = useState(false); // RESSOA: painel "Retranscrever" na Legenda
   // RESSOA: agente Codex desligado — o painel nunca abre e o botão some (ver src/ressoa/flags.ts).
   const assistantOpen = RESSOA_CODEX_AGENT_ENABLED && s.agentOpen;
   const setAssistantOpen = s.setAgentOpen;
@@ -644,6 +670,42 @@ export default function App() {
     },
     [notify],
   );
+  /**
+   * RESSOA: aplica um estilo de legenda — do estúdio, do "Relegendar" ou depois de retranscrever.
+   * `transcriptOverride`: transcrição recém-feita (o painel ainda não recarregou a guardada).
+   */
+  const applyCaptionStyle = async (
+    template: CaptionTemplate, scope: StyleScope, edits: CaptionEditsData, transcriptOverride?: { word: string; start: number; end: number }[],
+  ): Promise<string> => {
+    try {
+      const asset = rv.asset;
+      const transcript = transcriptOverride ?? rv.transcript;
+      if (!asset || !transcript) throw new Error("Abra um corte com o vídeo transcrito.");
+      const kept = await window.ressoaAPI!.saveCaptionEdits({ filepath: asset.path, edits });
+      await preloadCaptionFonts();
+      // Legenda longe do rosto: acha o rosto em cada corte (alguns quadros, no computador). Falhou? Só não desvia.
+      const faceZones = template.avoidFace === false ? undefined
+        : await findFaceZones(useEditorStore.getState().project, asset, scope, window.ressoaAPI!.faceFrames).catch((err) => {
+          console.warn("[ressoa] detecção de rosto indisponível:", err);
+          return undefined;
+        });
+      const store = useEditorStore.getState();
+      const result = applyStyleToProject(store.project, { asset, transcript, template, measure: canvasMeasure, edits: kept, scope, faceZones });
+      if (!result.timelines) throw new Error("Nenhum timeline com este vídeo para aplicar o estilo.");
+      store.updateProject(result.project);
+      saveProjectStyle(store.project.id, template);
+      rv.setEdits(kept);
+      const skipped = result.skipped.length ? ` Ficaram como estavam: ${result.skipped.join(", ")}.` : "";
+      const faces = faceZones?.size ? ` Legenda longe do rosto em ${faceZones.size} corte(s).` : "";
+      const done = `Estilo "${template.name}" aplicado em ${result.timelines} timeline(s), ${result.words} palavras.${faces}${skipped} Ctrl+Z desfaz.`;
+      notify(done); // também no aviso do app: o painel pode estar rolado
+      return done;
+    } catch (err) {
+      console.error("[ressoa] aplicar legenda:", err);
+      notify(`Não deu para aplicar a legenda: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    }
+  };
   const showSource = (selection: AssistantMediaSelection) => {
     s.setAgentPreview(null);
     s.setPlaying(false);
@@ -1223,38 +1285,8 @@ export default function App() {
         <div className="titlebar-actions">
           {RESSOA_CODEX_AGENT_ENABLED && <button aria-label={t("toolbar.assistant.aria")} aria-pressed={assistantOpen} disabled={!window.editorAPI} className={assistantOpen ? "active" : ""} onClick={() => setAssistantOpen(!assistantOpen)}><Sparkles size={15} />{t("toolbar.assistant")}</button>}
           {/* RESSOA: baixar vídeo do YouTube direto para a biblioteca do projeto */}
-          {/* RESSOA: refaz a legenda do timeline aberto (depois de estender/encurtar um corte à mão) */}
-          {window.ressoaAPI && <button title="Refazer a legenda deste timeline a partir da transcrição (use depois de estender ou encurtar um corte)"
-            onClick={() => void safe(async () => {
-              const videoPath = timelineVideoPath(s.project);
-              if (!videoPath) { notify("Este timeline não tem vídeo para legendar."); return; }
-              const transcript = await window.ressoaAPI!.loadTranscript(videoPath);
-              if (!transcript) { notify("Este vídeo ainda não foi transcrito. Use \"Cortes\" para gerar a transcrição."); return; }
-              if (!window.confirm("Refazer a legenda deste timeline a partir da transcrição? A legenda atual deste timeline será substituída (Ctrl+Z desfaz).")) return;
-              s.updateProject(recaptionTimeline(s.project, transcript));
-              notify("Legenda refeita para os trechos que estão no timeline.");
-            })}><Captions size={15} />Legendar</button>}
-          {/* RESSOA (Fase 5): estilo da legenda para todos os cortes, com edição em massa */}
-          {window.ressoaAPI && <button title="Estilo da legenda: um modelo para todos os cortes, com edição em massa e por palavra"
-            onClick={() => void safe(async () => {
-              const videoPath = timelineVideoPath(s.project);
-              const asset = videoPath ? s.project.assets.find((a) => a.path === videoPath && a.kind === "video") : undefined;
-              if (!asset) { notify("Abra um timeline com o vídeo para editar as legendas."); return; }
-              const saved = await window.ressoaAPI!.loadTranscript(asset.path);
-              if (!saved) { notify("Este vídeo ainda não foi transcrito. Use \"Cortes\" primeiro."); return; }
-              await preloadCaptionFonts();
-              const edits = saved.edits ?? { emphasisOn: [], emphasisOff: [], corrections: {} };
-              setCaptionStudio({ asset, transcript: saved.words, edits, words: timelineWords(s.project, asset, saved.words) });
-            })}><Type size={15} />Legendas</button>}
-          {/* RESSOA: outros cortes do mesmo vídeo, sem repetir os já sugeridos */}
-          {window.ressoaAPI && <button title="Pedir outros cortes deste vídeo à IA, sem repetir os que ela já sugeriu"
-            onClick={() => {
-              const videoPath = timelineVideoPath(s.project);
-              const asset = videoPath ? s.project.assets.find((a) => a.path === videoPath && a.kind === "video") : undefined;
-              if (!asset) { notify("Abra um timeline com o vídeo para pedir mais cortes."); return; }
-              setMoreCutsAsset(asset);
-            }}><Sparkles size={15} />Mais cortes</button>}
-          {window.ressoaAPI && <button className="ressoa-youtube-button" title="Baixar do YouTube e gerar cortes automáticos (também de vídeos do computador ou do projeto)" onClick={() => setYoutubeOpen(true)}><Download size={15} />Cortes</button>}
+          {/* RESSOA: o fluxo (vídeo → cortes → legenda → edição → publicar) fica no trilho à esquerda */}
+          {window.ressoaAPI && <button className="ressoa-youtube-button" title="Exportar os cortes aprovados" onClick={() => setRessoaStep("publicar")}><Upload size={15} />Publicar cortes</button>}
           <span className="offline-pill">
             <CloudOff size={12} />
             {t("toolbar.offline")}
@@ -1286,7 +1318,9 @@ export default function App() {
         </div>
       </header>
       <EditorWorkspace assistantOpen={assistantOpen}>
-        <section className="resource-panel panel">
+        <section className={`resource-panel panel${window.ressoaAPI ? " ressoa-left" : ""}`}>
+          {window.ressoaAPI && <RessoaRail step={ressoaStep} onStep={setRessoaStep} pending={ressoaCards.filter((c) => !c.isFull && c.status === "revisar").length} />}
+          {(!window.ressoaAPI || ressoaStep === "ferramentas") ? <div className="ressoa-tools">
           <nav className="resource-tabs">
             {[
               ["素材", Video],
@@ -1370,6 +1404,227 @@ export default function App() {
               onApply={(transition,seconds)=>void safe(()=>applySceneTransition(transition,seconds))}
             />}
           </div>
+          </div> : <div className="ressoa-left__main">
+            {ressoaStep === "video" && <YoutubeDialog
+        embedded
+        onClose={() => setRessoaStep("cortes")}
+        onDownloaded={(result) => importMedia([result.filepath])}
+        confirmNewProject={confirmReplace}
+        projectVideos={s.project.assets.filter((a) => a.kind === "video" && !a.missing)}
+        importVideo={async () => {
+          const assets = await window.editorAPI!.importMedia();
+          return assets.find((a) => a.kind === "video") ?? null;
+        }}
+        onTranscribed={async ({ source, transcript }) => {
+          // RESSOA: "já é um corte" — projeto 9:16 com o vídeo inteiro e a legenda simples; segue para a Legenda.
+          const asset = source.asset ?? (await window.editorAPI!.importMedia([source.filepath]))[0];
+          if (!asset) throw new Error("Não consegui importar o vídeo.");
+          s.setProject(buildSingleCutProject({ asset, words: transcript.words, projectName: source.title }));
+          setRessoaStep("legenda");
+          notify(`Vídeo transcrito (${transcript.words.length} palavras). Escolha o estilo da legenda e clique em Aplicar.`);
+        }}
+        onCutsReady={async ({ source, cuts, videoType, requested }) => {
+          // RESSOA (Fase 2b): projeto novo com 1 timeline por corte (vídeo baixado, do computador ou do projeto).
+          const asset = source.asset ?? (await window.editorAPI!.importMedia([source.filepath]))[0];
+          if (!asset) throw new Error("Não consegui importar o vídeo.");
+          s.setProject(buildCutsProject({ asset, cuts: cuts.cuts, words: cuts.words, speech: cuts.speech, silences: cuts.silences, videoType, projectName: source.title }));
+          const made = cuts.cuts.length;
+          notify(made < requested
+            ? `${made} de ${requested} cortes prontos — a IA não achou mais trechos bons neste vídeo.`
+            : `${made} cortes prontos. Revise na galeria de cortes.`);
+        }}
+      />}
+            {ressoaStep === "cortes" && <CutsPanel
+              cards={ressoaCards}
+              onOpen={(id) => s.openTimeline(id)}
+              onStatus={(id, status) => setCutStatuses(saveCutStatus(s.project.id, id, status))}
+              onMoreCuts={() => {
+                if (!rv.asset) { notify("Abra um corte com o vídeo para pedir mais cortes."); return; }
+                setMoreCutsAsset(rv.asset);
+              }}
+              onNewVideo={() => setRessoaStep("video")}
+            />}
+            {(ressoaStep === "legenda" || ressoaStep === "edicao") && !rv.asset && <RessoaEmpty onVideo={() => setRessoaStep("video")} text="Abra um corte (na galeria de cortes) para editar a legenda e a edição." />}
+            {(ressoaStep === "legenda" || ressoaStep === "edicao") && rv.asset && !rv.transcript && (rv.loading
+              ? <RessoaEmpty onVideo={() => setRessoaStep("video")} text="Carregando a transcrição…" />
+              : <TranscribeHere
+                key={rv.asset.id}
+                asset={rv.asset}
+                onVideo={() => setRessoaStep("video")}
+                onTranscribed={(result) => {
+                  // "Já é um corte" (importado pela Mídia): legenda simples nos trechos do timeline e segue na Legenda.
+                  s.updateProject(recaptionTimeline(s.project, { assetPath: rv.asset!.path, videoType: "culto", words: result.words }));
+                  rv.reload();
+                  const vertical = s.project.height > s.project.width;
+                  notify(`Vídeo transcrito (${result.words.length} palavras) e legenda simples colocada.${vertical ? "" : " O projeto não está em 9:16: ajuste o formato nas propriedades do projeto se for para Reels/Shorts."}`);
+                }}
+              />)}
+            {ressoaStep === "legenda" && rv.asset && rv.transcript && <>
+              <div className="ressoa-left__tools ressoa-left__tools--bar" role="toolbar" aria-label="Ferramentas da legenda">
+                <button type="button" title="Legenda simples a partir da transcrição (depois de estender ou encurtar um corte)"
+                  onClick={() => void safe(async () => {
+                    if (!window.confirm("Refazer a legenda simples deste timeline a partir da transcrição? A legenda atual deste timeline será substituída (Ctrl+Z desfaz).")) return;
+                    s.updateProject(recaptionTimeline(s.project, { assetPath: rv.asset!.path, videoType: "culto", words: rv.transcript! }));
+                    notify("Legenda simples refeita para os trechos que estão no timeline.");
+                  })}><Captions size={14} /> Refazer legenda simples</button>
+                <button type="button" title="Reaplica o estilo em uso em todos os cortes, com os tempos da transcrição alinhados à fala"
+                  onClick={() => void safe(() => applyCaptionStyle(loadProjectStyle(s.project.id), "cortes", rv.edits))}>
+                  <Captions size={14} /> Relegendar todos os cortes
+                </button>
+                <button type="button" title="Transcreve o vídeo de novo (no computador ou na nuvem) e relegenda os cortes" onClick={() => setRetranscribing(true)}>
+                  <Captions size={14} /> Retranscrever
+                </button>
+              </div>
+              {retranscribing && <TranscribeHere
+                again
+                key={`re-${rv.asset.id}`}
+                asset={rv.asset}
+                onVideo={() => setRetranscribing(false)}
+                onTranscribed={async (result) => {
+                  // Transcrição nova (as edições da pessoa já foram levadas para ela): relegenda os cortes no estilo em uso.
+                  setRetranscribing(false);
+                  rv.reload();
+                  await safe(() => applyCaptionStyle(loadProjectStyle(s.project.id), "cortes", result.edits ?? rv.edits, result.words));
+                }}
+              />}
+              <CaptionStudio
+        embedded
+        key={`cap-${s.project.id}-${rv.asset.id}`}
+        videoName={rv.asset.name}
+        words={timelineWords(s.project, rv.asset, rv.transcript!)}
+        initialTemplate={loadProjectStyle(s.project.id)}
+        savedTemplates={loadSavedTemplates()}
+        initialEdits={rv.edits}
+        onClose={() => setRessoaStep("cortes")}
+        onSaveTemplate={saveTemplate}
+        onDeleteTemplate={deleteSavedTemplate}
+        onChooseReferences={() => window.ressoaAPI!.chooseReferences()}
+        onStudy={(request) => window.ressoaAPI!.studyCaptions(request)}
+        onCancelStudy={() => void window.ressoaAPI?.cancelStudy()}
+        onApply={(template, scope, edits) => applyCaptionStyle(template, scope, edits)}
+      />
+            </>}
+            {ressoaStep === "edicao" && rv.asset && rv.transcript && <EditStudio
+        embedded
+        key={`ed-${s.project.id}-${rv.asset.id}`}
+        videoName={rv.asset.name}
+        initialEdit={loadProjectEdit(s.project.id)}
+        initialMusicPick={loadMusicPick(s.project.id)}
+        onMusicPick={(pick) => saveMusicPick(s.project.id, pick)}
+        onClose={() => setRessoaStep("cortes")}
+        analyzeClean={(options, excluded) => {
+          // Limpeza (Fase 8): o que sairia do timeline aberto e quanto ele encurta.
+          const project = useEditorStore.getState().project;
+          const words = wordsInClips(project, rv.asset!, rv.transcript!);
+          const removals = findRemovals(words, options);
+          const chosen = new Set(removals.filter((r) => !excluded.has(r.id)).flatMap((r) => r.words));
+          const result = cleanContent(project, rv.asset!, words, chosen, options.pace);
+          return { removals, before: result.before, after: result.pieces ? result.after : result.before };
+        }}
+        pieces={{
+          storageKey: `ressoa.pieces.${s.project.id}`,
+          onGenerate: async (settings, ids) => {
+            // Animações (Fase 8): a IA escolhe momentos e textos na fala do corte aberto (com o roteiro);
+            // cada peça é desenhada no visual escolhido e entra na faixa "Animações".
+            const api = window.ressoaAPI!;
+            const before = useEditorStore.getState().project;
+            const words = timelineWords(before, rv.asset!, rv.transcript!, rv.edits.corrections).map((w) => ({ w: w.word, s: w.start, e: w.end }));
+            const plan = await api.planPieces({ words, brief: settings.brief, ids, density: settings.density, max: settings.max });
+            if (!plan.length) return "A IA não achou momentos para animação neste corte (tente outro ritmo, mais tipos ou um roteiro).";
+            const placed: PlacedPiece[] = [];
+            const failed: string[] = [];
+            for (const item of plan) {
+              try {
+                const r = await api.renderPiece({ id: item.id, values: item.values, dur: item.dur, theme: settings.theme });
+                placed.push({ asset: r.asset, at: item.at, duration: r.duration });
+              } catch (err) {
+                failed.push(`${item.id} (${err instanceof Error ? err.message : String(err)})`);
+              }
+            }
+            const store = useEditorStore.getState();
+            if (store.project !== before) throw new Error("O projeto mudou enquanto as animações eram desenhadas. Gere de novo.");
+            const result = applyPiecesToContent(timelineContent(store.project), placed);
+            const assets = placed.map((p) => p.asset).filter((a, i, all) => all.findIndex((x) => x.path === a.path) === i && !store.project.assets.some((x) => x.path === a.path));
+            const byPath = new Map([...store.project.assets, ...assets].map((a) => [a.path, a.id]));
+            const content = { ...result.content, clips: result.content.clips.map((c) => {
+              const asset = placed.find((p) => p.asset.id === c.assetId)?.asset;
+              return asset ? { ...c, assetId: byPath.get(asset.path) ?? c.assetId } : c;
+            }) };
+            store.updateProject({ ...store.project, ...content, assets: [...store.project.assets, ...assets] });
+            const nope = failed.length ? ` Não deu para desenhar: ${failed.join("; ")}.` : "";
+            return `${result.pieces} animação(ões) neste corte: ${plan.slice(0, result.pieces).map((p) => p.why || p.id).join(" · ")}.${nope} Ctrl+Z desfaz.`;
+          },
+          onClear: () => {
+            const store = useEditorStore.getState();
+            const result = applyPiecesToContent(timelineContent(store.project), []);
+            store.updateProject({ ...store.project, ...result.content });
+            return "Animações tiradas deste corte. Ctrl+Z desfaz.";
+          },
+        }}
+        onClean={async (options, excluded, scope) => {
+          const store = useEditorStore.getState();
+          const result = cleanProject(store.project, { asset: rv.asset!, transcript: rv.transcript!, options, excluded: new Set(excluded), scope });
+          if (!result.timelines) throw new Error("Nada para limpar neste timeline.");
+          store.updateProject(result.project);
+          // A legenda sai dos trechos que ficaram: refeita no estilo em uso, já alinhada.
+          await applyCaptionStyle(loadProjectStyle(store.project.id), scope, rv.edits);
+          return `Fala limpa em ${result.timelines} corte(s): ${result.removals} trecho(s) tirados e os respiros encurtados — ${result.removedSeconds.toFixed(1)} s a menos. Legenda refeita e alinhada. Aplique a Edição de novo para zoom, transições e trilha. Ctrl+Z desfaz.`;
+        }}
+        onApply={async (chosenEdit, scope, chosenPick) => {
+          // Painel/flash precisam da imagem de cor sólida (criada e importada uma vez por cor).
+          const solidAsset = chosenEdit.transitions.enabled && chosenEdit.transitions.style !== "overlay" ? await window.ressoaAPI!.solidAsset(accentColor(chosenEdit.transitions.color)) : null;
+          // Overlays da biblioteca (Fase 7): os escolhidos, ou todos os de transição; importados uma vez cada.
+          const overlays = await prepareOverlays(chosenEdit.transitions);
+          if (chosenEdit.transitions.enabled && chosenEdit.transitions.style === "overlay" && !overlays.length) {
+            throw new Error("Nenhum overlay na biblioteca para usar. Adicione seus vídeos na aba Transições (ou escolha outro tipo).");
+          }
+          // Sons de efeito: importados uma vez cada (os sintetizados são gerados na primeira vez).
+          const soundIds = soundsInUse(chosenEdit.sounds);
+          const soundAssets = Object.fromEntries(await Promise.all(soundIds.map(async (id) => [id, await window.ressoaAPI!.soundAsset(id)] as const)));
+          // Sem música escolhida, vale a faixa incluída do clima (Tenso e Épico não têm).
+          const musicPick = chosenEdit.music.enabled ? effectiveMusicPick(chosenPick, chosenEdit.music.mood) : null;
+          const musicAsset = musicPick ? await resolveMusicPick(musicPick, useEditorStore.getState().project.assets, { downloadOnlineMusic: window.editorAPI!.downloadOnlineMusic, importMedia: window.editorAPI!.importMedia, bundledMusic: window.ressoaAPI!.bundledMusic }) : null;
+          const gain = musicPickGain(musicPick);
+          const edit = gain === 1 ? chosenEdit : { ...chosenEdit, music: { ...chosenEdit.music, volume: Math.round(chosenEdit.music.volume * gain * 100) / 100 } };
+          const store = useEditorStore.getState();
+          const result = applyEditToProject(store.project, {
+            asset: rv.asset!, transcript: rv.transcript!, captionTemplate: loadProjectStyle(store.project.id),
+            edits: rv.edits, edit, scope, solidAsset, soundAssets, musicAsset, silences: rv.pauses, overlays,
+          });
+          if (!result.timelines) throw new Error("Nenhum corte com este vídeo para aplicar a edição.");
+          // Níveis medidos (ideia da fabrica): voz de todos os cortes no mesmo alvo e trilha 13 dB abaixo dela.
+          const leveled = await levelAudio(result.project, rv.asset!.id, scope, window.editorAPI!.analyzeAudio, chosenEdit.music.volume)
+            .catch((err) => { console.warn("[ressoa] medição de volume:", err); return { project: result.project, leveled: 0 }; });
+          if (useEditorStore.getState().project !== store.project) throw new Error("O projeto mudou enquanto o volume era medido. Aplique de novo.");
+          store.updateProject(leveled.project);
+          saveProjectEdit(store.project.id, chosenEdit);
+          const pb = (result.pbMoments ? `, ${result.pbMoments} momento(s) P&B` : "") + (result.accents ? `, ${result.accents} acento(s) de transição${result.overlays ? ` (${result.overlays} overlay(s) seus)` : ""}` : "") + (result.sounds ? `, ${result.sounds} som(ns) de efeito` : "") + (result.music ? `, trilha em ${result.music} corte(s)` : "");
+          const noMusic = edit.music.enabled && !musicPick ? " A trilha ficou como estava: esse clima não tem faixa incluída, escolha uma música na aba Trilha." : "";
+          const usedBundled = !chosenPick && musicPick ? ` Trilha: "${musicPickName(musicPick)}" (incluída no app).` : "";
+          const levels = leveled.leveled ? ` Volume medido em ${leveled.leveled} corte(s): voz igual em todos${result.music ? ", trilha 13 dB abaixo" : ""}.` : "";
+          return `Edição "${edit.name}" aplicada em ${result.timelines} corte(s): ${result.beats} troca(s) de enquadramento${pb}.${levels}${noMusic}${usedBundled} Ctrl+Z desfaz.`;
+        }}
+      />}
+            {ressoaStep === "publicar" && <PublishPanel
+              key={`pub-${s.project.id}`}
+              cards={ressoaCards}
+              onCancel={() => {
+                publishCancel.current = true;
+                if (publishJob.current) void window.editorAPI?.cancelExport(publishJob.current);
+              }}
+              onPublish={async (ids, quality, onProgress, loudness) => {
+                if (!window.editorAPI) throw new Error("Exportar precisa do app instalado.");
+                publishCancel.current = false;
+                const api = window.editorAPI;
+                return publishCuts({
+                  api: { publishFolder: (names) => window.ressoaAPI!.publishFolder(names), exportProject: (project, options) => api.exportProject(clone(project), options), onExportProgress: api.onExportProgress },
+                  project: useEditorStore.getState().project, statuses: cutStatuses, ids, quality, onProgress,
+                  isCancelled: () => publishCancel.current, loudness,
+                  onJob: (id) => { publishJob.current = id; },
+                });
+              }}
+            />}
+          </div>}
         </section>
         {previewedPlan ? <AgentPlanPreview key={previewedPlan.id} plan={previewedPlan} proxies={previewProxies} onClose={() => s.setAgentPreview(null)} /> : sourceAsset ? <SourcePreview
           asset={sourceAsset}
@@ -1545,32 +1800,8 @@ export default function App() {
       )}
       {speechMode && <SpeechDialog mode={speechMode} onClose={() => setSpeechMode(null)} />}
       {/* RESSOA: o arquivo baixado entra pelo mesmo fluxo de importação do ReaCut */}
-      {captionStudio && <CaptionStudio
-        videoName={captionStudio.asset.name}
-        words={captionStudio.words}
-        initialTemplate={loadProjectStyle(s.project.id)}
-        savedTemplates={loadSavedTemplates()}
-        initialEdits={captionStudio.edits}
-        onClose={() => setCaptionStudio(null)}
-        onSaveTemplate={saveTemplate}
-        onDeleteTemplate={deleteSavedTemplate}
-        onChooseReferences={() => window.ressoaAPI!.chooseReferences()}
-        onStudy={(request) => window.ressoaAPI!.studyCaptions(request)}
-        onCancelStudy={() => void window.ressoaAPI?.cancelStudy()}
-        onApply={async (template, scope, edits) => {
-          const { asset, transcript } = captionStudio;
-          const kept = await window.ressoaAPI!.saveCaptionEdits({ filepath: asset.path, edits });
-          await preloadCaptionFonts();
-          const store = useEditorStore.getState();
-          const result = applyStyleToProject(store.project, { asset, transcript, template, measure: canvasMeasure, edits: kept, scope });
-          if (!result.timelines) throw new Error("Nenhum timeline com este vídeo para aplicar o estilo.");
-          store.updateProject(result.project);
-          saveProjectStyle(store.project.id, template);
-          setCaptionStudio((c) => (c ? { ...c, edits: kept } : c));
-          const skipped = result.skipped.length ? ` Ficaram como estavam: ${result.skipped.join(", ")}.` : "";
-          return `Estilo "${template.name}" aplicado em ${result.timelines} timeline(s), ${result.words} palavras.${skipped} Ctrl+Z desfaz.`;
-        }}
-      />}
+      
+      
       {moreCutsAsset && <MoreCutsDialog
         videoName={moreCutsAsset.name}
         defaultCount={(() => { try { return Number(JSON.parse(localStorage.getItem("ressoa.youtube") || "{}").count) || 5; } catch { return 5; } })()}
@@ -1579,7 +1810,7 @@ export default function App() {
         onRun={async (count) => {
           const result = await window.ressoaAPI!.moreCuts({ filepath: moreCutsAsset.path, count });
           const { project, added } = appendCutsToProject(useEditorStore.getState().project, {
-            asset: moreCutsAsset, cuts: result.cuts, words: result.words, speech: result.speech,
+            asset: moreCutsAsset, cuts: result.cuts, words: result.words, speech: result.speech, silences: result.silences,
           });
           if (!added) throw new Error("A IA não encontrou outros trechos bons neste vídeo além dos que já sugeriu.");
           useEditorStore.getState().updateProject(project);
@@ -1588,26 +1819,7 @@ export default function App() {
             : `${added} cortes novos adicionados antes do vídeo completo.`);
         }}
       />}
-      {youtubeOpen && <YoutubeDialog
-        onClose={() => setYoutubeOpen(false)}
-        onDownloaded={(result) => importMedia([result.filepath])}
-        confirmNewProject={confirmReplace}
-        projectVideos={s.project.assets.filter((a) => a.kind === "video" && !a.missing)}
-        importVideo={async () => {
-          const assets = await window.editorAPI!.importMedia();
-          return assets.find((a) => a.kind === "video") ?? null;
-        }}
-        onCutsReady={async ({ source, cuts, videoType, requested }) => {
-          // RESSOA (Fase 2b): projeto novo com 1 timeline por corte (vídeo baixado, do computador ou do projeto).
-          const asset = source.asset ?? (await window.editorAPI!.importMedia([source.filepath]))[0];
-          if (!asset) throw new Error("Não consegui importar o vídeo.");
-          s.setProject(buildCutsProject({ asset, cuts: cuts.cuts, words: cuts.words, speech: cuts.speech, videoType, projectName: source.title }));
-          const made = cuts.cuts.length;
-          notify(made < requested
-            ? `${made} de ${requested} cortes prontos — a IA não achou mais trechos bons neste vídeo.`
-            : `${made} cortes prontos. Troque de corte pelas abas de timeline.`);
-        }}
-      />}
+      
       {(modal === "normalize" || modal === "duck") && <AudioMixDialog mode={modal} onClose={() => setModal(null)} />}
       {(modal === "reverse" || modal === "freeze") && <DerivativeDialog mode={modal} onClose={() => setModal(null)} />}
       {modal === "templates" && <TemplateDialog onClose={() => setModal(null)} onCreate={(base, replaced) => {
@@ -1729,9 +1941,7 @@ export default function App() {
       {modal === "settings" && (
         <ModalShell title={t("settings.title")} onClose={() => setModal(null)}>
           <div className="modal-body">
-          <h3>{ui("应用更新", "Application updates")}</h3>
-          <p className="muted small">{ui("预览通道 · 仅点击后连接 GitHub，不自动安装。", "Preview channel · Connects to GitHub only on request. No automatic installation.")}</p>
-          <button onClick={() => setModal("updates")}>{ui("检查更新", "Check for Updates")}</button>
+          {/* RESSOA: sem "Verificar atualizações" do ReaCut (GitHub) — a atualização do Ressoa é interna. */}
           <h3>{ui("语言 / Language", t("settings.language"))}</h3>
               <p className="muted small">{t("settings.language.description")}</p>
               <select
@@ -1741,6 +1951,7 @@ export default function App() {
                 style={{ marginTop: "0.5rem", marginBottom: "1rem" }}
               >
                 <option value="system">{t("settings.language.system")}</option>
+                <option value="pt-BR">{t("settings.language.pt-BR")}</option>
                 <option value="zh-CN">{t("settings.language.zh-CN")}</option>
                 <option value="en">{t("settings.language.en")}</option>
                 <option value="tr">{t("settings.language.tr")}</option>

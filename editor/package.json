@@ -62,6 +62,7 @@
     "templates:previews": "tsx scripts/generate-template-previews.ts"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.4.0",
     "@napi-rs/canvas": "^1.0.11",
     "deno": "^2.9.9",
     "lucide-react": "^0.468.0",
@@ -151,7 +152,8 @@
     "asarUnpack": [
       "node_modules/@napi-rs/**",
       "dist/fonts/**",
-      "dist/builtin-assets/**"
+      "dist/builtin-assets/**",
+      "dist/ressoa-music/**"
     ],
     "fileAssociations": [
       {

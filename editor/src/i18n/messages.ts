@@ -1,4 +1,5 @@
 import { useLanguageStore, type Language } from "./languageStore";
+import { toPortuguese } from "./uiTranslation";
 
 // Only application-owned diagnostics belong here. Do not translate project names,
 // subtitles, filenames, assistant replies, or arbitrary third-party error details.
@@ -335,6 +336,8 @@ const patterns: Pattern[] = [
 /** Translate diagnostics at display time so switching languages also updates errors. */
 export function localizeMessage(message: string, language: Language = useLanguageStore.getState().language): string {
   if (language === "zh-CN") return message;
+  // RESSOA: português = a mensagem em inglês passada pelo dicionário pt-BR.
+  if (language === "pt-BR") return toPortuguese(localizeMessage(message, "en"));
   if (Object.hasOwn(messages, message)) return messages[message];
   // Electron wraps rejected IPC errors. Preserve the operation and error prefix.
   const ipc = /^(Error invoking remote method '[^']+': (?:Error: )?)([\s\S]*)$/.exec(message);

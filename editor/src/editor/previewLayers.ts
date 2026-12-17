@@ -1,5 +1,5 @@
 import type { Clip } from "../core/types";
-import { applyTextFont, applyTextShadow, shadowPadding } from "../ressoa/captions/textFont"; // RESSOA (Fase 5)
+import { applyTextFont, applyTextShadow, drawUnderline, fillTextBackground, shadowPadding } from "../ressoa/captions/textFont"; // RESSOA (Fase 5)
 import { getCropPixels, applyChromaKey, applyShapeMask } from "../core/visual";
 import { applyColorAdjustments } from "../core/color";
 interface Layer {
@@ -151,10 +151,7 @@ export function textPreviewLayer(clip: Clip): {
     ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
     ctx.save();
     ctx.translate(-crop.x, -crop.y);
-    if (style.background !== "transparent") {
-      ctx.fillStyle = style.background;
-      ctx.fillRect(0, 0, width, height);
-    }
+    fillTextBackground(ctx, style, width, height); // RESSOA (Fase 7): cantos arredondados
     applyTextFont(ctx, style);
     ctx.textAlign = style.align;
     ctx.textBaseline = "middle";
@@ -174,6 +171,8 @@ export function textPreviewLayer(clip: Clip): {
       if (style.strokeWidth > 0) ctx.strokeText(line, x, y);
       if (style.strokeWidth > 0) applyTextShadow(ctx, { ...style, shadow: undefined });
       ctx.fillText(line, x, y);
+      drawUnderline(ctx, style, line, x, y); // RESSOA (Fase 6b)
+      ctx.fillStyle = style.color;
     });
     ctx.restore();
     adjust(layer, clip);

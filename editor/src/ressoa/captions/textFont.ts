@@ -53,7 +53,37 @@ export function letterSpacingPx(style: TextStyle): number {
 export function shadowPadding(style: TextStyle): number {
   const s = style.shadow;
   if (!s) return 0;
-  return Math.ceil(Math.max(0, s.blur) * 2 + Math.abs(s.offsetY));
+  return Math.ceil(Math.max(0, s.blur) * 2 + Math.max(Math.abs(s.offsetY), Math.abs(s.offsetX ?? 0)));
+}
+
+type BoxCtx = {
+  fillStyle: unknown;
+  beginPath: () => void;
+  moveTo: (x: number, y: number) => void;
+  arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) => void;
+  closePath: () => void;
+  fill: () => void;
+  fillRect: (x: number, y: number, w: number, h: number) => void;
+};
+
+/** Caixa de fundo do texto (cantos arredondados opcionais) — mesmo desenho no preview e na exportação. */
+export function fillTextBackground(ctx: BoxCtx, style: TextStyle, width: number, height: number): void {
+  if (!style.background || style.background === "transparent") return;
+  ctx.fillStyle = style.background;
+  const fraction = Number(style.backgroundRadius);
+  const r = Number.isFinite(fraction) && fraction > 0 ? Math.min(fraction * style.fontSize, width / 2, height / 2) : 0;
+  if (r < 0.5) {
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(r, 0);
+  ctx.arcTo(width, 0, width, height, r);
+  ctx.arcTo(width, height, 0, height, r);
+  ctx.arcTo(0, height, 0, 0, r);
+  ctx.arcTo(0, 0, width, 0, r);
+  ctx.closePath();
+  ctx.fill();
 }
 
 type Ctx = {
@@ -79,11 +109,28 @@ export function applyTextFont(ctx: Ctx, style: TextStyle): void {
   if ("fontVariationSettings" in ctx) ctx.fontVariationSettings = `"wght" ${textWeight(style)}`;
 }
 
+type UnderlineCtx = Ctx & {
+  fillStyle: unknown;
+  measureText: (text: string) => { width: number };
+  fillRect: (x: number, y: number, w: number, h: number) => void;
+};
+
+/** Sublinhado sob uma linha já desenhada (mesmo cálculo no preview e na exportação). */
+export function drawUnderline(ctx: UnderlineCtx, style: TextStyle, line: string, x: number, y: number): void {
+  const u = style.underline;
+  if (!u || !line.trim()) return;
+  const width = ctx.measureText(line).width;
+  const left = style.align === "left" ? x : style.align === "right" ? x - width : x - width / 2;
+  const thickness = Math.max(1, style.fontSize * Math.min(0.25, Math.max(0.02, u.thickness)));
+  ctx.fillStyle = u.color;
+  ctx.fillRect(left, y + style.fontSize * 0.42, width, thickness);
+}
+
 /** Liga a sombra (antes do fillText) — sem sombra, zera. */
 export function applyTextShadow(ctx: Ctx, style: TextStyle): void {
   const s = style.shadow;
   ctx.shadowColor = s ? s.color : "transparent";
   ctx.shadowBlur = s ? Math.max(0, s.blur) : 0;
-  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetX = s ? s.offsetX ?? 0 : 0;
   ctx.shadowOffsetY = s ? s.offsetY : 0;
 }

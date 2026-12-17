@@ -42,8 +42,8 @@ describe("parseWhisperJson", () => {
   });
 
   it("survives garbage input", () => {
-    expect(parseWhisperJson(null)).toEqual({ language: null, words: [] });
-    expect(parseWhisperJson({ transcription: "x" })).toEqual({ language: null, words: [] });
+    expect(parseWhisperJson(null)).toEqual({ language: null, words: [], measured: false });
+    expect(parseWhisperJson({ transcription: "x" })).toEqual({ language: null, words: [], measured: false });
   });
 });
 
@@ -78,6 +78,10 @@ describe("whisper setup", () => {
   it("asks for portuguese, word timestamps and a JSON file", () => {
     const args = whisperArgs({ model: "m.bin", input: "a.wav", outBase: "out", threads: 8 });
     expect(args).toEqual(expect.arrayContaining(["-l", "pt", "-ml", "1", "-sow", "-oj", "-of", "out", "-pp"]));
+    // Com DTW: tempo de cada palavra medido (precisa de -nfa e do JSON completo com os tokens).
+    const dtw = whisperArgs({ model: "m.bin", input: "a.wav", outBase: "out", threads: 8, dtw: "large.v3.turbo" });
+    expect(dtw).toEqual(expect.arrayContaining(["-dtw", "large.v3.turbo", "-nfa", "-ojf"]));
+    expect(dtw).not.toContain("-oj");
     expect(args.slice(args.indexOf("-t"), args.indexOf("-t") + 2)).toEqual(["-t", "8"]);
   });
 
@@ -94,5 +98,19 @@ describe("whisper setup", () => {
     expect(whisperThreads(16)).toBe(8);
     expect(whisperThreads(2)).toBe(2);
     expect(whisperThreads(64)).toBe(12);
+  });
+});
+
+describe("tempo medido (DTW)", () => {
+  it("uses the measured start of each word and ends it where the next one starts", () => {
+    const json = { transcription: [
+      { text: "", offsets: { from: 0, to: 0 }, tokens: [{ text: "[_BEG_]", t_dtw: -1 }] },
+      { text: " A", offsets: { from: 0, to: 90 }, tokens: [{ text: " A", t_dtw: 72 }] },
+      { text: " gente", offsets: { from: 90, to: 640 }, tokens: [{ text: " gente", t_dtw: 86 }] },
+      { text: " olha", offsets: { from: 640, to: 960 }, tokens: [{ text: " olha", t_dtw: 116 }] },
+    ] };
+    const r = parseWhisperJson(json);
+    expect(r.measured).toBe(true);
+    expect(r.words.map((w) => [w.word, w.start, w.end])).toEqual([["A", 0.72, 0.86], ["gente", 0.86, 1.16], ["olha", 1.16, 1.46]]);
   });
 });

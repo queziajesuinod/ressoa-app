@@ -58,7 +58,11 @@ export interface TextStyle {
   /** RESSOA (Fase 5): espaçamento entre letras, em fração do tamanho (ex.: -0.02). */
   letterSpacing?: number;
   /** RESSOA (Fase 5): sombra projetada (legibilidade sem caixa). */
-  shadow?: { color: string; blur: number; offsetY: number };
+  shadow?: { color: string; blur: number; offsetY: number; /** RESSOA (Fase 7): sombra dura deslocada para o lado. */ offsetX?: number };
+  /** RESSOA (Fase 7): cantos arredondados da caixa de fundo, em fração do tamanho da fonte (0–1). */
+  backgroundRadius?: number;
+  /** RESSOA (Fase 6b): traço sob o texto (espessura em fração do tamanho, ex.: 0.08). */
+  underline?: { color: string; thickness: number };
 }
 export interface Keyframe {
   id: string;
@@ -168,6 +172,8 @@ export interface ExportOptions {
   quality: "draft" | "standard" | "high";
   format: "mp4" | "mov";
   encoder?: ExportEncoder;
+  /** RESSOA (Fase 6d): normaliza a mixagem final para este alvo (LUFS integrado; -14 = padrão das redes). */
+  loudnessLufs?: number;
 }
 export interface ExportProgress {
   jobId: string;
@@ -222,7 +228,7 @@ export interface EditorAPI {
   openOnlineMusicSource: (id: string) => Promise<void>;
   checkForUpdates: () => Promise<import("./updateTypes").UpdateCheckResult>;
   openUpdateTarget: (target: "release" | "download") => Promise<boolean>;
-  setUILanguage?: (language: "zh-CN" | "en" | "tr") => Promise<void>;
+  setUILanguage?: (language: "pt-BR" | "zh-CN" | "en" | "tr") => Promise<void>;
   listTemplates: () => Promise<TemplateSummary[]>;
   loadTemplate: (id: string, builtin?: boolean) => Promise<ProjectTemplate>;
   saveTemplate: (jobId: string, template: ProjectTemplate) => Promise<void>;

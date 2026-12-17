@@ -1,0 +1,20 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-17T22:35:37.749Z",
+        "reason": "agent triage: @font-face of a bundled OFL caption font (CAPTION_FONTS in textFont.ts) that users pick for video captions, not the app UI face"
+      },
+      {
+        "rule": "overused-font",
+        "value": "fraunces",
+        "createdAt": "2026-12-17T22:35:37.950Z",
+        "reason": "agent triage: @font-face of a bundled OFL caption font (CAPTION_FONTS in textFont.ts) that users pick for video captions, not the app UI face"
+      }
+    ]
+  }
+}

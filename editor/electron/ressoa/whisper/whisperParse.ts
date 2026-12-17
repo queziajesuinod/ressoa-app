@@ -33,8 +33,10 @@ const BINARIES: Record<string, WhisperAsset> = {
 };
 
 /** Modelo multilíngue "large-v3-turbo" quantizado (q5_0): boa qualidade em português, ~574 MB. */
-export const WHISPER_MODEL: WhisperAsset & { file: string } = {
+export const WHISPER_MODEL: WhisperAsset & { file: string; dtw: string } = {
   file: "ggml-large-v3-turbo-q5_0.bin",
+  /** Predefinição do DTW do whisper.cpp para este modelo (tempo de cada palavra medido, não estimado). */
+  dtw: "large.v3.turbo",
   url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
   sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
   approxBytes: 574 * 1024 * 1024,
@@ -55,14 +57,17 @@ export function whisperThreads(logicalCpus: number): number {
 }
 
 /** Argumentos: português, uma palavra por segmento (tempo por palavra), JSON em arquivo, progresso. */
-export function whisperArgs(opts: { model: string; input: string; outBase: string; threads: number; language?: string }): string[] {
+export function whisperArgs(opts: { model: string; input: string; outBase: string; threads: number; language?: string; dtw?: string }): string[] {
   return [
     "-m", opts.model,
     "-f", opts.input,
     "-l", opts.language ?? "pt",
     "-t", String(opts.threads),
     "-ml", "1", "-sow", // um segmento por palavra = tempo de cada palavra
-    "-oj", "-of", opts.outBase,
+    // DTW: o tempo de cada palavra MEDIDO pela atenção do modelo (sem ele, o whisper reparte o tempo
+    // da frase pelo tamanho das palavras e põe palavra dentro de pausa). Não funciona com flash attention.
+    ...(opts.dtw ? ["-dtw", opts.dtw, "-nfa", "-ojf"] : ["-oj"]),
+    "-of", opts.outBase,
     "-pp",
   ];
 }
@@ -76,14 +81,22 @@ export function parseProgress(chunk: string): number | null {
 
 const NOISE = /^\s*[[(].*[\])]\s*$/; // [MÚSICA], (risos), [_BEG_]…
 
-/** JSON do whisper-cli (-oj com -ml 1) -> palavras com tempo, em segundos. */
-export function parseWhisperJson(json: unknown): { language: string | null; words: Word[] } {
+/** Uma palavra não dura mais que isto depois do próprio começo medido (o fim vem do começo da seguinte). */
+const MAX_WORD_SECONDS = 1.2;
+const MIN_WORD_SECONDS = 0.05;
+
+/**
+ * JSON do whisper-cli (-oj/-ojf com -ml 1) -> palavras com tempo, em segundos.
+ * Com DTW (-ojf): o começo de cada palavra é o tempo MEDIDO do 1º token (t_dtw, centésimos) e o fim,
+ * o começo da palavra seguinte (limitado). `measured`: true quando as palavras vieram do DTW.
+ */
+export function parseWhisperJson(json: unknown): { language: string | null; words: Word[]; measured: boolean } {
   const root = (json && typeof json === "object" ? json : {}) as {
     result?: { language?: unknown };
-    transcription?: { offsets?: { from?: unknown; to?: unknown }; text?: unknown }[];
+    transcription?: { offsets?: { from?: unknown; to?: unknown }; text?: unknown; tokens?: { t_dtw?: unknown; text?: unknown }[] }[];
   };
   const items = Array.isArray(root.transcription) ? root.transcription : [];
-  const words: Word[] = [];
+  const words: (Word & { dtw?: number })[] = [];
   for (const item of items) {
     const text = typeof item?.text === "string" ? item.text.trim() : "";
     const from = Number(item?.offsets?.from);
@@ -91,14 +104,42 @@ export function parseWhisperJson(json: unknown): { language: string | null; word
     if (!text || NOISE.test(text) || !Number.isFinite(from) || !Number.isFinite(to)) continue;
     const start = from / 1000;
     const end = Math.max(start, to / 1000);
+    const dtw = (Array.isArray(item.tokens) ? item.tokens : [])
+      .filter((t) => typeof t?.text === "string" && !/^\[_/.test(t.text as string))
+      .map((t) => Number(t.t_dtw))
+      .find((v) => Number.isFinite(v) && v >= 0);
     // "-sow" às vezes deixa duas palavras juntas: divide o tempo entre elas.
     const parts = text.split(/\s+/).filter(Boolean);
     const step = (end - start) / parts.length;
-    parts.forEach((word, i) => words.push({ word, start: start + i * step, end: start + (i + 1) * step }));
+    parts.forEach((word, i) => words.push({
+      word, start: start + i * step, end: start + (i + 1) * step,
+      ...(dtw !== undefined && i === 0 ? { dtw: dtw / 100 } : {}),
+    }));
+  }
+  const measured = words.length > 0 && words.filter((w) => w.dtw !== undefined).length >= words.length * 0.8;
+  if (measured) {
+    // Começo medido; palavra sem medida (2ª de um par) fica entre as vizinhas. Fim = começo da seguinte.
+    for (let i = 0; i < words.length; i += 1) {
+      if (words[i].dtw !== undefined) continue;
+      const prev = words[i - 1]?.dtw ?? words[i - 1]?.start ?? words[i].start;
+      const next = words.slice(i + 1).find((w) => w.dtw !== undefined)?.dtw;
+      words[i].dtw = next !== undefined && next > prev ? (prev + next) / 2 : prev + MIN_WORD_SECONDS;
+    }
+    const starts = words.map((w) => w.dtw as number);
+    for (let i = 1; i < starts.length; i += 1) starts[i] = Math.max(starts[i], starts[i - 1] + 0.01); // sempre crescente
+    words.forEach((w, i) => {
+      const next = starts[i + 1];
+      const end = next !== undefined ? Math.min(next, starts[i] + MAX_WORD_SECONDS) : Math.max(w.end, starts[i] + 0.3);
+      w.start = Math.round(starts[i] * 1000) / 1000;
+      w.end = Math.round(Math.max(end, starts[i] + MIN_WORD_SECONDS) * 1000) / 1000;
+      delete w.dtw;
+    });
+  } else {
+    for (const w of words) delete w.dtw;
   }
   words.sort((a, b) => a.start - b.start);
   const language = typeof root.result?.language === "string" ? root.result.language : null;
-  return { language, words };
+  return { language, words, measured };
 }
 
 const SENTENCE_END = /[.!?…]["')\]]*$/;

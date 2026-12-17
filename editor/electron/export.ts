@@ -1,5 +1,5 @@
 import { EASINGS } from "../src/core/easing";
-import { applyTextFont, applyTextShadow, shadowPadding } from "../src/ressoa/captions/textFont"; // RESSOA (Fase 5)
+import { applyTextFont, applyTextShadow, drawUnderline, fillTextBackground, shadowPadding } from "../src/ressoa/captions/textFont"; // RESSOA (Fase 5)
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -65,6 +65,8 @@ function validate(project: Project, options: ExportOptions): number {
     throw new Error("未知导出质量。");
   if (options.encoder !== undefined && !["software", "videotoolbox"].includes(options.encoder))
     throw new Error("Unknown H.264 encoder.");
+  if (options.loudnessLufs !== undefined && !(Number.isFinite(options.loudnessLufs) && options.loudnessLufs >= -30 && options.loudnessLufs <= -10))
+    throw new Error("Volume alvo deve ficar entre -30 e -10 LUFS.");
   for (const [value, name] of [
     [options.width, "宽度"],
     [options.height, "高度"],
@@ -212,6 +214,7 @@ function validate(project: Project, options: ExportOptions): number {
       color(clip.text.color);
       color(clip.text.stroke);
       if (clip.text.shadow) color(clip.text.shadow.color); // RESSOA (Fase 5)
+      if (clip.text.underline) color(clip.text.underline.color); // RESSOA (Fase 6b)
       if (clip.text.background !== "transparent") color(clip.text.background);
     } else {
       const asset = assets.get(clip.assetId ?? "");
@@ -326,10 +329,7 @@ async function renderText(
     throw new Error("文字图层过大，请减少字号或文字长度。");
   const canvas = createCanvas(width, height);
   const context = canvas.getContext("2d");
-  if (style.background !== "transparent") {
-    context.fillStyle = style.background;
-    context.fillRect(0, 0, width, height);
-  }
+  fillTextBackground(context, style, width, height); // RESSOA (Fase 7): cantos arredondados
   applyTextFont(context, style);
   context.textAlign = style.align;
   context.textBaseline = "middle";
@@ -349,6 +349,8 @@ async function renderText(
     if (style.strokeWidth > 0) context.strokeText(line, x, y);
     if (style.strokeWidth > 0) applyTextShadow(context, { ...style, shadow: undefined });
     context.fillText(line, x, y);
+    drawUnderline(context, style, line, x, y); // RESSOA (Fase 6b)
+    context.fillStyle = style.color;
   });
   const file = path.join(
     directory,
@@ -435,6 +437,8 @@ export async function createExportArguments(
                 ...(keepSeekPredecessor ? ["-noaccurate_seek"] : []),
               ]
             : []),
+        // RESSOA (Fase 7): overlay com alfa em VP9 — só o decodificador libvpx lê a transparência.
+        ...(/\.alpha\.webm$/i.test(file) ? ["-c:v", "libvpx-vp9"] : []),
         "-protocol_whitelist",
         "file,pipe",
         "-i",
@@ -629,7 +633,7 @@ export async function createExportArguments(
   graph.push(`[base${layer}]${options.range ? `trim=start=${number(range.start)}:end=${number(range.end)},setpts=PTS-STARTPTS,` : ""}format=yuv420p[vout]`);
   if (audios.length)
     graph.push(
-      `${audios.join("")}amix=inputs=${audios.length}:duration=longest:dropout_transition=0:normalize=0,apad,atrim=duration=${number(duration)},alimiter=limit=1:level=false${options.range ? `,atrim=start=${number(range.start)}:end=${number(range.end)},asetpts=PTS-STARTPTS` : ""}[aout]`,
+      `${audios.join("")}amix=inputs=${audios.length}:duration=longest:dropout_transition=0:normalize=0,apad,atrim=duration=${number(duration)},alimiter=limit=1:level=false${options.range ? `,atrim=start=${number(range.start)}:end=${number(range.end)},asetpts=PTS-STARTPTS` : ""}${options.loudnessLufs !== undefined ? `,loudnorm=I=${number(options.loudnessLufs)}:TP=-1.5:LRA=11,aresample=48000` : ""}[aout]`,
     );
   const filterGraph = graph.join(";");
   if (Buffer.byteLength(filterGraph) > 16_000) {

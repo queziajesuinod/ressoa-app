@@ -3,6 +3,9 @@ import { createClip, createTrack, id, snapToFrame } from "../../core/model";
 import { subtitleAnimation } from "../../core/subtitleWorkflow";
 import type { Clip, MediaAsset, Project, ProjectTimeline, TextStyle, Track } from "../../core/types";
 import { RAW_CAPTION_STYLE, type CutStyle, type VideoType } from "./cutStyles";
+import { capitalize, properNounIndexes } from "../captions/properNouns";
+import { hideJoins } from "./joins";
+import { snapToSilence, type Silence } from "./pauses";
 
 // RESSOA (Fase 2b): monta UM projeto do ReaCut com UM timeline por corte (9:16), a partir do
 // vídeo baixado, das palavras da transcrição e dos trechos escolhidos pela IA.
@@ -24,10 +27,18 @@ export interface Word {
 }
 
 export interface SuggestedCut {
-  /** Segundos no vídeo original. */
+  /** Segundos no vídeo original (do 1º ao último trecho). */
   start: number;
   end: number;
   title: string;
+  /** Corte montado (corte-viral): trechos na ordem em que tocam. Sem isso, o trecho contínuo start–end. */
+  segments?: TimeRange[];
+}
+
+/** Corte pronto para virar timeline: trechos do vídeo original, na ordem em que tocam. */
+interface PreparedCut {
+  title: string;
+  pieces: TimeRange[];
 }
 
 export interface CaptionBlock {
@@ -47,11 +58,14 @@ export function buildCaptionBlocks(words: Word[], cut: { start: number; end: num
     .sort((a, b) => a.start - b.start);
   const blocks: CaptionBlock[] = [];
   let current: Word[] = [];
+  // Nomes de pessoas e lugares com maiúscula (o whisper às vezes escreve "mar da galiléia").
+  const proper = properNounIndexes(inside);
+  const shown = new Map(inside.map((w, i) => [w, proper.has(i) ? capitalize(w.word.trim()) : w.word.trim()]));
 
   const flush = () => {
     if (!current.length) return;
     blocks.push({
-      text: current.map((w) => w.word.trim()).join(" "),
+      text: current.map((w) => shown.get(w) ?? w.word.trim()).join(" "),
       start: Math.max(0, current[0].start - cut.start),
       end: Math.min(cut.end, current[current.length - 1].end) - cut.start,
     });
@@ -108,22 +122,35 @@ function animate(clip: Clip, animation: CutStyle["animation"], fps: number): Cli
   return clip;
 }
 
-function cutTimeline(asset: MediaAsset, cut: SuggestedCut, index: number, words: Word[], style: CutStyle): ProjectTimeline {
+/**
+ * Põe os trechos do vídeo um depois do outro (preenchendo o 9:16) e a legenda de cada trecho
+ * no lugar certo da linha do tempo.
+ */
+function placeRanges(asset: MediaAsset, ranges: TimeRange[], tracks: { video: string; text: string }, words: Word[], style: CutStyle, name: string) {
   const { fps } = CUT_CANVAS;
-  const duration = snapToFrame(cut.end - cut.start, fps);
+  const videos: Clip[] = [];
+  const captions: Clip[] = [];
+  let at = 0;
+  for (const range of ranges) {
+    const duration = snapToFrame(range.end - range.start, fps);
+    if (duration < 1 / fps) continue;
+    const base = createClip(asset, tracks.video, at, fps);
+    videos.push({ ...base, name, sourceIn: range.start, duration, transform: { ...base.transform, scale: coverScale(asset) } });
+    for (const clip of captionClips(tracks.text, words, range, style, false)) captions.push({ ...clip, start: snapToFrame(clip.start + at, fps) });
+    at = snapToFrame(at + duration, fps);
+  }
+  return { videos, captions, duration: at };
+}
+
+function cutTimeline(asset: MediaAsset, cut: PreparedCut, index: number, words: Word[], style: CutStyle): ProjectTimeline {
+  const { fps } = CUT_CANVAS;
   const textTrack: Track = createTrack("text", "Legenda");
   const videoTrack: Track = createTrack("video", "Vídeo");
   const tracks: Track[] = style.headline ? [createTrack("text", "Título"), textTrack, videoTrack] : [textTrack, videoTrack];
-
-  const video: Clip = {
-    ...createClip(asset, videoTrack.id, 0, fps),
-    name: cut.title || asset.name,
-    sourceIn: cut.start,
-    duration,
-    transform: { ...createClip(asset, videoTrack.id, 0, fps).transform, scale: coverScale(asset) },
-  };
-
-  const captions = captionClips(textTrack.id, words, cut, style, false);
+  const placed = placeRanges(asset, cut.pieces, { video: videoTrack.id, text: textTrack.id }, words, style, cut.title || asset.name);
+  const { captions, duration } = placed;
+  // Corte montado: cada emenda ganha enquadramento que assenta devagar e som sem estalo.
+  const videos = hideJoins(placed.videos, fps, { zoom: true });
 
   const headline = style.headline && cut.title
     ? [textClip(tracks[0].id, cut.title, style.headline.style, 0, duration, style.headline.y, fps)]
@@ -135,7 +162,7 @@ function cutTimeline(asset: MediaAsset, cut: SuggestedCut, index: number, words:
     index,
     ...CUT_CANVAS,
     tracks,
-    clips: [video, ...captions, ...headline],
+    clips: [...videos, ...captions, ...headline],
   };
 }
 
@@ -176,7 +203,6 @@ export interface TimeRange {
  * Com `speech`: só os momentos de fala, emendados (sem louvor cantado nem vídeos informativos).
  */
 function fullVideoTimeline(asset: MediaAsset, index: number, words: Word[], style: CutStyle, speech?: TimeRange[]): ProjectTimeline {
-  const { fps } = CUT_CANVAS;
   const textTrack: Track = createTrack("text", "Legenda");
   const videoTrack: Track = createTrack("video", "Vídeo");
   const lastWordEnd = words.reduce((end, w) => Math.max(end, w.end), 0);
@@ -186,17 +212,7 @@ function fullVideoTimeline(asset: MediaAsset, index: number, words: Word[], styl
     : [{ start: 0, end: asset.duration || lastWordEnd }];
   const captionStyle = fullCaptionStyle(words, { start: ranges[0].start, end: ranges[ranges.length - 1].end }, style);
 
-  const videos: Clip[] = [];
-  const captions: Clip[] = [];
-  let at = 0;
-  for (const range of ranges) {
-    const duration = snapToFrame(range.end - range.start, fps);
-    if (duration < 1 / fps) continue;
-    const base = createClip(asset, videoTrack.id, at, fps);
-    videos.push({ ...base, name: asset.name, sourceIn: range.start, duration, transform: { ...base.transform, scale: coverScale(asset) } });
-    for (const clip of captionClips(textTrack.id, words, range, captionStyle, false)) captions.push({ ...clip, start: snapToFrame(clip.start + at, fps) });
-    at = snapToFrame(at + duration, fps);
-  }
+  const { videos, captions } = placeRanges(asset, ranges, { video: videoTrack.id, text: textTrack.id }, words, captionStyle, asset.name);
   return {
     id: id(),
     name: FULL_VIDEO_TIMELINE_NAME,
@@ -231,8 +247,8 @@ export function snapToWords<T extends TimeRange>(range: T, words: Word[], maxSec
   return { ...range, start, end };
 }
 
-/** Mantém o corte dentro do momento de fala em que ele mais cai (não pega louvor nem aviso). */
-function fitIntoSpeech(cut: SuggestedCut, speech?: TimeRange[]): SuggestedCut | null {
+/** Mantém o trecho dentro do momento de fala em que ele mais cai (não pega louvor nem aviso). */
+function fitIntoSpeech<T extends TimeRange>(cut: T, speech: TimeRange[] | undefined, minOverlap = MIN_CUT_IN_SPEECH_SECONDS): T | null {
   if (!speech || !speech.length) return cut;
   let best: TimeRange | null = null;
   let bestOverlap = 0;
@@ -243,40 +259,84 @@ function fitIntoSpeech(cut: SuggestedCut, speech?: TimeRange[]): SuggestedCut | 
       bestOverlap = overlap;
     }
   }
-  if (!best || bestOverlap < MIN_CUT_IN_SPEECH_SECONDS) return null;
+  if (!best || bestOverlap < minOverlap) return null;
   return { ...cut, start: Math.max(cut.start, best.start), end: Math.min(cut.end, best.end) };
 }
 
 const sortWords = (words: Word[]) =>
   [...words].filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end)).sort((a, b) => a.start - b.start);
 
-/** Cortes válidos: dentro de um momento de fala, até 1 minuto, bordas nas palavras. */
-function prepareCuts(asset: MediaAsset, cuts: SuggestedCut[], sortedWords: Word[], speech?: TimeRange[]): SuggestedCut[] {
+/** Trecho de montagem mais curto que isto é descartado (sobra de borda, não frase). */
+const MIN_PIECE_SECONDS = 0.5;
+/** Trecho de montagem precisa cair pelo menos isto dentro de um momento de fala. */
+const MIN_PIECE_IN_SPEECH_SECONDS = 1;
+
+const isRange = (r: TimeRange) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start;
+
+/**
+ * Corte válido: cada trecho dentro de um momento de fala e com bordas nas palavras;
+ * a soma dos trechos até 1 minuto (o que passa sai do fim). null = nada aproveitável.
+ */
+/** Com as pausas reais, a borda pode passar um pouco de 1 min (o "s" final, o respiro): melhor que decepar. */
+const SILENCE_EDGE_TOLERANCE_SECONDS = 2.5;
+
+function prepareCut(asset: MediaAsset, cut: SuggestedCut, sortedWords: Word[], speech?: TimeRange[], silences: Silence[] = []): PreparedCut | null {
+  const montage = Array.isArray(cut.segments) && cut.segments.filter(isRange).length > 1;
+  const proposed = montage ? cut.segments!.filter(isRange) : [{ start: cut.start, end: cut.end }];
+  const inSpeech = proposed
+    .filter((p) => isRange(p) && p.end - p.start >= (montage ? MIN_PIECE_SECONDS : 1))
+    .map((p) => fitIntoSpeech({ start: p.start, end: p.end }, speech, montage ? MIN_PIECE_IN_SPEECH_SECONDS : MIN_CUT_IN_SPEECH_SECONDS))
+    .filter((p): p is TimeRange => p !== null);
+
+  // Com pausas medidas: cada borda encosta no silêncio de verdade (nunca no meio da fala).
+  if (silences.length) {
+    const snapped = inSpeech
+      .map((p) => ({ start: Math.max(0, p.start), end: Math.min(asset.duration || p.end, p.end) }))
+      .filter((p) => p.end - p.start >= MIN_PIECE_SECONDS)
+      .map((p) => snapToSilence(snapToWords(p, sortedWords), silences, 0, asset.duration || Infinity));
+    const sum = snapped.reduce((s, p) => s + p.end - p.start, 0);
+    if (sum >= 1 && sum <= MAX_CUT_SECONDS + SILENCE_EDGE_TOLERANCE_SECONDS) return { title: cut.title, pieces: snapped };
+  }
+
+  const pieces: TimeRange[] = [];
+  let remaining = MAX_CUT_SECONDS;
+  for (const p of inSpeech) {
+    if (remaining < MIN_PIECE_SECONDS) break;
+    const start = Math.max(0, p.start);
+    const end = Math.min(asset.duration || p.end, p.end, start + remaining);
+    if (end - start < MIN_PIECE_SECONDS) continue;
+    // Começo e fim nas bordas das palavras (nunca no meio de uma palavra).
+    const snapped = snapToWords({ start, end }, sortedWords, remaining);
+    const piece = { start: snapped.start, end: Math.min(asset.duration || snapped.end, snapped.end) };
+    if (piece.end - piece.start < MIN_PIECE_SECONDS) continue;
+    pieces.push(piece);
+    remaining -= piece.end - piece.start;
+  }
+  const total = pieces.reduce((sum, p) => sum + p.end - p.start, 0);
+  return total >= 1 ? { title: cut.title, pieces } : null;
+}
+
+function prepareCuts(asset: MediaAsset, cuts: SuggestedCut[], sortedWords: Word[], speech?: TimeRange[], silences: Silence[] = []): PreparedCut[] {
+  const sortedSilences = [...silences].filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start).sort((a, b) => a.start - b.start);
   return cuts
-    .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end - c.start >= 1)
-    .map((c) => fitIntoSpeech(c, speech))
-    .filter((c): c is SuggestedCut => c !== null)
-    .map((c) => {
-      const start = Math.max(0, c.start);
-      const end = Math.min(asset.duration || c.end, c.end, start + MAX_CUT_SECONDS);
-      // Começo e fim nas bordas das palavras (nunca no meio de uma palavra), até 1 minuto.
-      const snapped = snapToWords({ ...c, start, end }, sortedWords, MAX_CUT_SECONDS);
-      return { ...snapped, end: Math.min(asset.duration || snapped.end, snapped.end) };
-    })
-    .filter((c) => c.end - c.start >= 1);
+    .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end))
+    .map((c) => prepareCut(asset, c, sortedWords, speech, sortedSilences))
+    .filter((c): c is PreparedCut => c !== null);
 }
 
 /**
  * "Mais cortes": acrescenta timelines de corte ao projeto ABERTO (antes do "Vídeo completo"),
  * continuando a numeração. O timeline aberto continua o mesmo.
  */
-export function appendCutsToProject(project: Project, { asset, cuts, words, speech }: {
+export function appendCutsToProject(project: Project, { asset, cuts, words, speech, silences }: {
   asset: MediaAsset;
   cuts: SuggestedCut[];
   words: Word[];
   speech?: TimeRange[];
+  /** Pausas reais do áudio: as bordas encostam nelas. */
+  silences?: Silence[];
 }): { project: Project; added: number } {
-  const valid = prepareCuts(asset, cuts, sortWords(words), speech);
+  const valid = prepareCuts(asset, cuts, sortWords(words), speech, silences);
   if (!valid.length) return { project, added: 0 };
   const active = project.activeTimeline;
   const current: ProjectTimeline = {
@@ -304,21 +364,56 @@ export function appendCutsToProject(project: Project, { asset, cuts, words, spee
 }
 
 /**
+ * "Já tenho o corte": projeto 9:16 com UM timeline — o vídeo inteiro (preenchendo a tela) e a
+ * legenda simples. Fica como um corte comum: Legenda, Edição e Publicar funcionam nele.
+ */
+export function buildSingleCutProject({ asset, words, projectName }: {
+  asset: MediaAsset;
+  words: Word[];
+  projectName: string;
+}): Project {
+  const sortedWords = sortWords(words);
+  const end = asset.duration || sortedWords.reduce((e, w) => Math.max(e, w.end), 0);
+  if (!(end > 0)) throw new Error("Duração do vídeo desconhecida.");
+  const title = projectName.trim().slice(0, 200) || asset.name;
+  const timeline = cutTimeline(asset, { title, pieces: [{ start: 0, end }] }, 0, sortedWords, RAW_CAPTION_STYLE);
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    id: id(),
+    name: title,
+    width: timeline.width,
+    height: timeline.height,
+    fps: timeline.fps,
+    background: timeline.background,
+    tracks: timeline.tracks,
+    clips: timeline.clips,
+    assets: [asset],
+    activeTimeline: { id: timeline.id, name: timeline.name, index: timeline.index },
+    otherTimelines: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
  * @param asset o vídeo baixado, já importado (MediaAsset do ReaCut)
  * @param cuts trechos escolhidos pela IA (segundos no vídeo original)
  * @param words palavras da transcrição com tempo (segundos no vídeo original)
  */
-export function buildCutsProject({ asset, cuts, words, speech, videoType, projectName }: {
+export function buildCutsProject({ asset, cuts, words, speech, silences, videoType, projectName }: {
   asset: MediaAsset;
   cuts: SuggestedCut[];
   words: Word[];
   /** Momentos de fala (sem louvor/avisos). Sem isso, usa o vídeo inteiro. */
   speech?: TimeRange[];
+  /** Pausas reais do áudio: as bordas encostam nelas (sem decepar palavra). */
+  silences?: Silence[];
   videoType: VideoType;
   projectName: string;
 }): Project {
   const sortedWords = sortWords(words);
-  const valid = prepareCuts(asset, cuts, sortedWords, speech);
+  const valid = prepareCuts(asset, cuts, sortedWords, speech, silences);
   if (!valid.length) throw new Error("Nenhum corte válido para montar o projeto.");
 
   // Legenda bruta (sem animação/layout): o estilo é escolhido depois. O tipo só guia a IA.

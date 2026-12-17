@@ -4,6 +4,11 @@ import { createAppLicense, type LicenseState } from "./ressoa/license"; // RESSO
 import { registerYoutubeIPC } from "./ressoa/youtube"; // RESSOA
 import { registerCutsIPC } from "./ressoa/cuts"; // RESSOA
 import { registerCaptionStudyIPC } from "./ressoa/captions/study"; // RESSOA (Fase 5c)
+import { registerOverlayIPC } from "./ressoa/overlays"; // RESSOA (Fase 7)
+import { registerPiecesIPC } from "./ressoa/pieces"; // RESSOA (Fase 8)
+import { registerFontsIPC } from "./ressoa/fonts"; // RESSOA: fontes do computador
+import { CAPTION_FONTS } from "../src/ressoa/captions/textFont"; // RESSOA
+import { toPortuguese } from "../src/i18n/uiTranslation"; // RESSOA: menu nativo em português
 import { apiBaseUrl as ressoaApiBaseUrl } from "./ressoa/config"; // RESSOA
 import { listTemplates, libraryTemplate, readTemplate, writeTemplate } from "./projectTemplates";
 import { validateTemplate } from "../src/core/projectTemplates";
@@ -27,7 +32,8 @@ import {
 import { startPluginHost } from "./pluginHost";
 import { createPanelMediaReader } from "./pluginMedia";
 import { pluginOutputFolder, type PluginOutputFolder } from "./pluginOutputs";
-import { createReadStream, realpathSync } from "node:fs";
+import { createReadStream, existsSync as fileExists, realpathSync } from "node:fs";
+import { createCanvas as createSolidCanvas } from "@napi-rs/canvas"; // RESSOA (Fase 6b)
 import {
   access,
   copyFile,
@@ -43,6 +49,9 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { BUILTIN_ASSETS } from "../src/core/builtinAssets";
+import { findSound } from "../src/ressoa/edit/sounds";
+import { isSynthSound, synthesizeWav } from "../src/ressoa/edit/soundSynth";
+import { bundledSourceId, findBundledTrack } from "../src/ressoa/edit/bundledMusic";
 import { discoverAssistantProviders, startAssistantSession } from "./assistantBackend";
 import { listCodexAgentModels, readCodexAgentAccount, signInCodexAgent, signOutCodexAgent, startCodexAgentSession } from "./codexAppServer";
 import { ASSISTANT_ACTIVITY_KINDS, MAX_ASSISTANT_COMMENTARY, MAX_ASSISTANT_COMMENTARY_LENGTH, MAX_ASSISTANT_WORK_ENTRIES, type AssistantCLI, type AssistantEvent, type AssistantLocalProject, type AssistantMessage, type AssistantRequest, type AssistantWorkEntry, type CodexAgentAccount, type CodexAgentModel } from "../src/core/assistantTypes";
@@ -438,8 +447,9 @@ async function readProject(file: string) {
 }
 // Renderer preference is validated and synchronised before user interaction.
 // Native dialogs do not receive arbitrary translated strings over IPC.
-let uiLanguage: "zh-CN" | "en" | "tr" = "en";
-const nativeUI = (chinese: string, english: string) => uiLanguage === "zh-CN" ? chinese : english;
+// RESSOA: o menu nativo também em português (padrão); chinês/inglês/turco só se a pessoa escolher.
+let uiLanguage: "pt-BR" | "zh-CN" | "en" | "tr" = "pt-BR";
+const nativeUI = (chinese: string, english: string) => uiLanguage === "zh-CN" ? chinese : uiLanguage === "pt-BR" ? toPortuguese(english) : english;
 
 // RESSOA: licença por token de acesso. Todo canal do editor exige licença ativa (checado AQUI,
 // no processo principal — esconder a tela não basta). Só os canais abaixo funcionam sem ela.
@@ -518,7 +528,7 @@ function registerIPC() {
     return updates.open(target);
   });
   handle("set-ui-language", (language: unknown) => {
-    if (language !== "zh-CN" && language !== "en" && language !== "tr") throw new Error("Invalid UI language");
+    if (language !== "pt-BR" && language !== "zh-CN" && language !== "en" && language !== "tr") throw new Error("Invalid UI language");
     uiLanguage = language;
     updateApplicationMenu();
   });
@@ -792,6 +802,66 @@ function registerIPC() {
     return asset;
   });
   handle("cancel-derivative", (jobId: string) => cancelDerivative(jobId));
+  // RESSOA (Fase 6b): imagem de cor sólida (painel/flash das transições), criada uma vez por cor.
+  handle("ressoa:solid-asset", async (color: unknown) => {
+    if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) throw new Error("Cor inválida.");
+    const dir = userFile("ressoa-assets");
+    const file = path.join(dir, `solid-${color.slice(1).toLowerCase()}.png`);
+    if (!fileExists(file)) {
+      await mkdir(dir, { recursive: true });
+      const canvas = createSolidCanvas(1080, 1920);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1080, 1920);
+      await writeFile(file, canvas.toBuffer("image/png"));
+    }
+    const [asset] = await importAssets([file], cacheDir());
+    if (!asset) throw new Error("Não deu para criar a cor da transição.");
+    authorizeAsset(asset);
+    return asset;
+  });
+  // RESSOA (Fase 6c): som de efeito do banco. Os do ReaCut vêm dos arquivos prontos; os do Ressoa
+  // são sintetizados uma vez e guardados (o "-v1" muda se o som for refeito).
+  handle("ressoa:sound-asset", async (soundId: unknown) => {
+    const def = typeof soundId === "string" ? findSound(soundId) : undefined;
+    if (!def) throw new Error("Som desconhecido.");
+    if (!isSynthSound(def.id)) {
+      const asset = await importBuiltinAsset(def.id);
+      return { ...asset, name: def.name };
+    }
+    const dir = userFile("ressoa-assets");
+    const file = path.join(dir, `${def.id}-v1.wav`);
+    if (!fileExists(file)) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(file, synthesizeWav(def.id));
+    }
+    const [asset] = await importAssets([file], cacheDir());
+    if (!asset) throw new Error("Não deu para preparar o som.");
+    asset.name = def.name;
+    authorizeAsset(asset);
+    return asset;
+  });
+  // Faixas CC0 que vêm com o app (public/ressoa-music): copiadas uma vez para a pasta do usuário.
+  handle("ressoa:bundled-music", async (trackId: unknown) => {
+    const track = findBundledTrack(trackId);
+    if (!track) throw new Error("Faixa desconhecida.");
+    const source = app.isPackaged
+      ? path.join(app.getAppPath().replace(/\.asar$/, ".asar.unpacked"), "dist/ressoa-music", track.fileName)
+      : path.join(__dirname, "../public/ressoa-music", track.fileName);
+    const dir = userFile("ressoa-assets");
+    const target = path.join(dir, `music-${track.fileName}`);
+    if (!fileExists(target)) {
+      await mkdir(dir, { recursive: true });
+      await copyFile(source, target);
+    }
+    const [asset] = await importAssets([target], cacheDir());
+    if (!asset || asset.kind !== "audio") throw new Error("Não deu para preparar a faixa.");
+    const { title, creator, sourceUrl, license, licenseUrl } = track;
+    asset.name = title;
+    asset.musicCredit = { sourceId: bundledSourceId(track), title, creator, sourceUrl, license, licenseUrl };
+    authorizeAsset(asset);
+    return asset;
+  });
   handle("relink-asset", async (asset: MediaAsset) => {
     const result = await dialog.showOpenDialog(window!, {
       title: nativeUI(`重新链接 ${asset.name}`, `Relink ${asset.name}`),
@@ -903,6 +973,27 @@ function registerIPC() {
     return result.filePath;
   });
   handle("export-encoders", async () => ({ videoToolbox: await videoToolboxAvailable() }));
+  // RESSOA: "Publicar" — uma pasta escolhida pela pessoa, um arquivo por corte (sem sobrescrever).
+  handle("ressoa:publish-folder", async (names: unknown) => {
+    if (!Array.isArray(names) || !names.length || names.length > 200 ||
+        names.some((n) => typeof n !== "string" || !n.trim() || n.length > 120 || /[<>:"/\\|?*\u0000-\u001f]/.test(n)))
+      throw new Error("Nomes de arquivo inválidos.");
+    const result = await dialog.showOpenDialog(window!, {
+      title: "Pasta para os cortes",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const folder = result.filePaths[0];
+    const taken = new Set<string>();
+    const paths = (names as string[]).map((name) => {
+      let file = path.join(folder, `${name.trim()}.mp4`);
+      for (let i = 2; fileExists(file) || taken.has(file.toLowerCase()); i += 1) file = path.join(folder, `${name.trim()} (${i}).mp4`);
+      taken.add(file.toLowerCase());
+      outputPaths.add(file);
+      return file;
+    });
+    return { folder, paths };
+  });
   handle("export-project", async (input: unknown, options: ExportOptions) => {
     const project = validateProject(input);
     if (!outputPaths.has(options.path)) throw new Error("请先选择导出位置");
@@ -1155,6 +1246,13 @@ function createWindow() {
       createPanelMediaReader(panelMediaPaths, cacheDir), process.argv.includes("--reacut-tools-only"));
   }
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // RESSOA (desenvolvimento): erros da tela também no log do processo principal, para diagnóstico.
+  if (!app.isPackaged) {
+    window.webContents.on("console-message", (details: unknown) => {
+      const d = details as { level?: string | number; message?: string };
+      if (d && (d.level === "error" || d.level === 3)) console.error("[tela]", String(d.message ?? "").slice(0, 2000));
+    });
+  }
   window.webContents.on("will-navigate", (event, url) => {
     if (url !== window?.webContents.getURL()) event.preventDefault();
   });
@@ -1298,7 +1396,6 @@ function updateApplicationMenu() {
       label: nativeUI("帮助", "Help"),
       submenu: [
         { label: nativeUI("设置 / Settings…", "Settings…"), accelerator: "CmdOrCtrl+,", click: () => menuAction("settings") },
-        { label: nativeUI("检查更新…", "Check for Updates…"), click: () => menuAction("check-for-updates") },
         { label: nativeUI("快捷键", "Shortcuts"), click: () => menuAction("shortcuts") },
         { label: nativeUI("关于 ReaCut", "About ReaCut"), click: () => menuAction("about") },
       ],
@@ -1366,7 +1463,37 @@ void app.whenReady().then(async () => {
   // RESSOA (Fase 5c): referências de legenda estudadas pela IA (quadros tirados aqui, no computador).
   const cuts = ressoaCuts;
   registerCaptionStudyIPC({ handle, getWindow: () => window, postJson: (...args) => cuts.postJson(...args) });
-  uiLanguage = app.getLocale().toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+  // RESSOA: fontes do computador + as que a pessoa adiciona (legenda, exportação e animações).
+  const ressoaFonts = registerFontsIPC({ handle, getWindow: () => window, dir: () => userFile("ressoa-fontes") });
+  void ressoaFonts.init(CAPTION_FONTS.map((f) => f.family)).catch((err) => console.error("[ressoa] fontes adicionadas:", err));
+  // RESSOA (Fase 8): biblioteca de animações da pessoa (a pasta da fabrica dela), renderizada aqui no tema dela.
+  registerPiecesIPC({
+    fontFileOf: (family) => ressoaFonts.fileOf(family),
+    handle,
+    getWindow: () => window,
+    postJson: (...args) => cuts.postJson(...args),
+    userFile,
+    fontDirs: [path.join(app.getAppPath().replace(/\.asar$/, ".asar.unpacked"), "dist/fonts/ressoa"), path.join(app.getAppPath(), "public/fonts/ressoa"), userFile("ressoa-fontes")],
+    importAsset: async (file) => {
+      const [asset] = await importAssets([file], cacheDir());
+      if (!asset || asset.kind !== "video") throw new Error("Não deu para preparar a animação.");
+      authorizeAsset(asset);
+      return asset;
+    },
+  });
+  // RESSOA (Fase 7): biblioteca de overlays de transição da pessoa (convertidos com alfa, ficam no computador).
+  registerOverlayIPC({
+    handle,
+    getWindow: () => window,
+    root: () => userFile("ressoa-overlays"),
+    importAsset: async (file) => {
+      const [asset] = await importAssets([file], cacheDir());
+      if (!asset || asset.kind !== "video") throw new Error("Não deu para preparar o overlay.");
+      authorizeAsset(asset);
+      return asset;
+    },
+  });
+  uiLanguage = app.getLocale().toLowerCase().startsWith("zh") ? "zh-CN" : "pt-BR";
   updateApplicationMenu();
   createWindow();
   app.on("activate", () => {

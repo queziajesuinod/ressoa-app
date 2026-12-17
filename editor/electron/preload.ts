@@ -146,10 +146,39 @@ const ressoaAPI: RessoaAPI = {
   },
   loadTranscript: (videoPath) => ressoaInvoke("ressoa:transcript-load", videoPath),
   saveCaptionEdits: (request) => ressoaInvoke("ressoa:transcript-edits", request),
+  faceFrames: (request) => ressoaInvoke("ressoa:face-frames", request),
+  transcribeVideo: (request) => ressoaInvoke("ressoa:transcribe", request),
   whisperStatus: () => ressoaInvoke("ressoa:whisper-status"),
   generateCuts: (request) => ressoaInvoke("ressoa:cuts-generate", request),
   moreCuts: (request) => ressoaInvoke("ressoa:cuts-more", request),
   chooseReferences: () => ressoaInvoke("ressoa:refs-choose"),
+  solidAsset: (color) => ressoaInvoke("ressoa:solid-asset", color),
+  soundAsset: (soundId) => ressoaInvoke("ressoa:sound-asset", soundId),
+  bundledMusic: (trackId) => ressoaInvoke("ressoa:bundled-music", trackId),
+  listOverlays: () => ressoaInvoke("ressoa:overlays-list"),
+  addOverlays: (from) => ressoaInvoke("ressoa:overlays-add", from),
+  removeOverlay: (id) => ressoaInvoke("ressoa:overlays-remove", id),
+  cancelOverlays: () => ressoaInvoke("ressoa:overlays-cancel"),
+  onOverlaysProgress: (callback) => {
+    const listener = (_: unknown, event: { done: number; total: number; name: string }) => callback(event);
+    ipcRenderer.on("ressoa:overlays-progress", listener);
+    return () => ipcRenderer.removeListener("ressoa:overlays-progress", listener);
+  },
+  overlayAsset: (id) => ressoaInvoke("ressoa:overlay-asset", id),
+  listFonts: () => ressoaInvoke("ressoa:fonts-list"),
+  addFonts: (from) => ressoaInvoke("ressoa:fonts-add", from),
+  fontData: (file) => ressoaInvoke("ressoa:font-data", file),
+  piecesStatus: () => ressoaInvoke("ressoa:pieces-status"),
+  connectPieces: () => ressoaInvoke("ressoa:pieces-connect"),
+  planPieces: (request) => ressoaInvoke("ressoa:pieces-plan", request),
+  renderPiece: (request) => ressoaInvoke("ressoa:pieces-render", request),
+  cancelPieces: () => ressoaInvoke("ressoa:pieces-cancel"),
+  onPiecesProgress: (callback) => {
+    const listener = (_: unknown, event: { id: string; name: string; done: number; total: number }) => callback(event);
+    ipcRenderer.on("ressoa:pieces-progress", listener);
+    return () => ipcRenderer.removeListener("ressoa:pieces-progress", listener);
+  },
+  publishFolder: (names) => ressoaInvoke("ressoa:publish-folder", names),
   studyCaptions: (request) => ressoaInvoke("ressoa:captions-study", request),
   cancelStudy: () => ressoaInvoke("ressoa:captions-study-cancel"),
   cancelCuts: () => ressoaInvoke("ressoa:cuts-cancel"),

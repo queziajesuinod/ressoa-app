@@ -54,6 +54,25 @@ function extractJson(text) {
 // Provedores que enxergam imagens (opts.images). Os outros são pulados quando há imagem.
 const VISION_PROVIDERS = new Set(['claude', 'gemini']);
 
+/**
+ * Com respostas grandes, o Claude às vezes manda um campo do tool-use como TEXTO com o JSON dentro
+ * (ex.: moments: '{"moments":[...]}'). Campos que o schema diz serem lista/objeto são decodificados.
+ */
+function normalizeToolInput(input, schema) {
+  const props = (schema && schema.properties) || {};
+  const out = { ...input };
+  for (const [key, def] of Object.entries(props)) {
+    const value = out[key];
+    if (typeof value !== 'string' || !['array', 'object'].includes(def && def.type)) continue;
+    try {
+      const parsed = extractJson(value);
+      const unwrapped = parsed && typeof parsed === 'object' && !Array.isArray(parsed) && key in parsed ? parsed[key] : parsed;
+      if (def.type === 'array' ? Array.isArray(unwrapped) : unwrapped && typeof unwrapped === 'object') out[key] = unwrapped;
+    } catch { /* fica como veio: quem chamou valida */ }
+  }
+  return out;
+}
+
 async function callClaude(system, user, { tool, maxTokens, images = [] }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada no .env');
@@ -75,13 +94,33 @@ async function callClaude(system, user, { tool, maxTokens, images = [] }) {
     }],
   });
   const block = response.content.find((b) => b.type === 'tool_use' && b.name === tool.name);
-  if (block && block.input && typeof block.input === 'object') return block.input;
+  if (block && block.input && typeof block.input === 'object') return normalizeToolInput(block.input, tool.input_schema);
   const raw = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
   if (!raw) throw new Error('Claude não retornou nem tool_use nem texto');
   return extractJson(raw);
 }
 
-async function callGemini(system, user, { maxTokens, images = [] }) {
+// Gemini sobrecarregado (503) ou no limite por minuto (429): espera e tenta de novo antes de passar adiante.
+const GEMINI_RETRY_STATUS = new Set([429, 500, 503]);
+const GEMINI_RETRY_DELAYS_MS = [2000, 5000];
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+async function callGemini(system, user, opts) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await callGeminiOnce(system, user, opts);
+    } catch (err) {
+      const status = err?.response?.status;
+      if (!GEMINI_RETRY_STATUS.has(status) || attempt >= GEMINI_RETRY_DELAYS_MS.length) throw err;
+      console.warn(`[llmJson] gemini ${status}: tentando de novo em ${GEMINI_RETRY_DELAYS_MS[attempt] / 1000} s`);
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(GEMINI_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
+async function callGeminiOnce(system, user, { maxTokens, images = [] }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no .env');
   const model = DEFAULT_MODELS.gemini;
@@ -145,11 +184,14 @@ async function callGrok(system, user) {
  * @param {object} opts.tool    definicao de tool ({ name, description, input_schema }) usada no tool-use do Claude.
  * @param {number} [opts.maxTokens=3072]
  * @param {{ mime: string, data: string }[]} [opts.images] imagens em base64 (só provedores com visão).
+ * @param {string[]} [opts.providers] ordem própria desta chamada (senão, LLM_JSON_PROVIDERS).
  */
 async function generateJson({
-  system, user, tool, maxTokens = 3072, images = [],
+  system, user, tool, maxTokens = 3072, images = [], providers,
 }) {
-  const chain = getProviderChain();
+  const chain = Array.isArray(providers) && providers.length
+    ? providers.map((p) => String(p).trim().toLowerCase()).filter((p) => KNOWN_PROVIDERS.includes(p))
+    : getProviderChain();
   if (!chain.length) throw new Error(`Nenhum provedor válido. Use: ${KNOWN_PROVIDERS.join(', ')}`);
 
   const errors = [];
@@ -182,6 +224,7 @@ async function generateJson({
 
 module.exports = {
   generateJson,
+  normalizeToolInput,
   getProviderChain,
   hasConfiguredProvider,
 };

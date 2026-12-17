@@ -6,6 +6,7 @@ const { rateLimit } = require('express-rate-limit');
 const { getLicenseService, getLicenseRepository, LicenseError } = require('../licensing');
 const { createDesktopAiService, AiInputError } = require('../desktop/aiService');
 const { StudyInputError } = require('../desktop/captionStudy');
+const { PieceInputError } = require('../desktop/pieceDirector');
 
 // Ressoa Desktop (Fase 2b): IA para o app — transcrição e sugestão de cortes.
 // Autenticação = licença assinada do computador (Authorization: Ressoa <licença>) +
@@ -25,6 +26,7 @@ function getAiService() {
   const { createViralSelector } = require('../desktop/viralSelector');
   const { createCaptionStudy } = require('../desktop/captionStudy');
   const { detectInformative } = require('../desktop/informativeDetector');
+  const { createPieceDirector } = require('../desktop/pieceDirector');
   /* eslint-enable global-require */
   const repo = getLicenseRepository();
   aiService = createDesktopAiService({
@@ -35,6 +37,7 @@ function getAiService() {
     transcriptionProvider: `${transcription.getEngine()}:${process.env.WHISPER_API_PROVIDER || 'groq'}`,
     detectInformative: (segments) => detectInformative(segments, llmJson),
     studyCaptions: createCaptionStudy(llmJson),
+    directPieces: createPieceDirector(llmJson),
   });
   return aiService;
 }
@@ -81,7 +84,7 @@ router.post('/transcribe', limiter(30), requireLicense, upload.single('audio'), 
   }
 });
 
-router.post('/suggest-clips', limiter(60), express.json({ limit: '4mb' }), requireLicense, async (req, res, next) => {
+router.post('/suggest-clips', limiter(60), express.json({ limit: '8mb' }), requireLicense, async (req, res, next) => {
   try {
     const b = req.body && typeof req.body === 'object' ? req.body : {};
     const result = await getAiService().suggest({
@@ -112,9 +115,21 @@ router.post('/study-captions', limiter(20), express.json({ limit: '14mb' }), req
   }
 });
 
+// Fase 8: direção de animações (fala do corte + roteiro + peças da biblioteca da pessoa).
+router.post('/direct-pieces', limiter(60), express.json({ limit: '2mb' }), requireLicense, async (req, res, next) => {
+  try {
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    res.json(await getAiService().direct({
+      auth: req.ressoaAuth, words: b.words, brief: b.brief, density: b.density, max: b.max, pieces: b.pieces,
+    }));
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Erros: os conhecidos com a mensagem para a pessoa; os internos só no log.
 router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
-  if (err instanceof LicenseError || err instanceof AiInputError || err instanceof StudyInputError) {
+  if (err instanceof LicenseError || err instanceof AiInputError || err instanceof StudyInputError || err instanceof PieceInputError) {
     res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }

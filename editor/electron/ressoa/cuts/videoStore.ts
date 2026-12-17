@@ -2,10 +2,27 @@
 // Serve ao "Legendar" (palavras) e ao "Mais cortes" (frases, momentos de fala e o que a IA já
 // sugeriu — para nunca sugerir de novo). Partes puras: testáveis sem Electron.
 
-export interface TimedWord { word: string; start: number; end: number }
+/** `pause`: pausa real depois da palavra; `energy`: volume da voz (0–1) — medidos no áudio. */
+export interface TimedWord { word: string; start: number; end: number; pause?: boolean; energy?: number }
 export interface TimedSegment { start: number; end: number; text: string }
 export interface Range { start: number; end: number }
-export interface SuggestedCut { start: number; end: number; title: string; hook: string }
+/** `segments`: corte montado (trechos na ordem em que tocam). Sem isso, o trecho contínuo start–end. */
+export interface SuggestedCut { start: number; end: number; title: string; hook: string; segments?: Range[] }
+
+/** Até quantos trechos um corte montado pode ter. */
+export const MAX_CUT_PIECES = 10;
+
+/** Trechos do corte (montado ou contínuo). */
+export const cutPieces = (c: Range & { segments?: Range[] }): Range[] =>
+  (Array.isArray(c.segments) && c.segments.length ? c.segments : [{ start: c.start, end: c.end }]);
+
+/** Trechos válidos vindos de fora (arquivo ou servidor), na ordem original. */
+export function parsePieces(input: unknown): Range[] {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, MAX_CUT_PIECES)
+    .map((p) => ({ start: Number((p as Range)?.start), end: Number((p as Range)?.end) }))
+    .filter((p) => p.start >= 0 && isRange(p));
+}
 
 export interface SavedVideo {
   version: 2;
@@ -19,6 +36,10 @@ export interface SavedVideo {
   segments: TimedSegment[];
   /** Momentos de fala (sem louvor/avisos). */
   speech: Range[];
+  /** Pausas reais medidas no áudio (onde uma emenda pode cair). Vazio em arquivos antigos. */
+  pauses: Range[];
+  /** Tempos das palavras já alinhados ao áudio (legenda no tempo da fala). */
+  aligned?: boolean;
   /** Tudo que a IA já sugeriu para este vídeo, inclusive cortes que a pessoa apagou. */
   suggested: SuggestedCut[];
   /** Fase 5: edições da legenda (chave = início da palavra no vídeo, "12.34"). */
@@ -47,6 +68,9 @@ export function parseEdits(input: unknown): CaptionEdits {
   return { emphasisOn: keys(e.emphasisOn), emphasisOff: keys(e.emphasisOff), corrections };
 }
 
+/** Vídeo de 6 h tem algumas dezenas de milhares de pausas. */
+const MAX_PAUSES = 200000;
+
 /** O serviço aceita até 300 cortes já sugeridos por vídeo. */
 export const MAX_SUGGESTED = 300;
 
@@ -70,17 +94,66 @@ export function parseSaved(data: unknown, assetPath: string): SavedVideo | null 
     words: (d.words as TimedWord[]).filter((w) => isRange(w) && typeof w.word === "string"),
     segments: Array.isArray(d.segments) ? (d.segments as TimedSegment[]).filter((s) => isRange(s) && typeof s.text === "string") : [],
     speech: Array.isArray(d.speech) ? (d.speech as Range[]).filter(isRange) : [],
+    pauses: Array.isArray(d.pauses) ? (d.pauses as Range[]).slice(0, MAX_PAUSES).filter(isRange) : [],
+    ...(d.aligned === true ? { aligned: true } : {}),
     suggested: Array.isArray(d.suggested)
-      ? (d.suggested as SuggestedCut[]).filter(isRange).map((s) => ({ start: s.start, end: s.end, title: text(s.title, 200), hook: text(s.hook, 300) }))
+      ? (d.suggested as SuggestedCut[]).filter(isRange).map((s) => {
+        const segments = parsePieces(s.segments);
+        return { start: s.start, end: s.end, title: text(s.title, 200), hook: text(s.hook, 300), ...(segments.length ? { segments } : {}) };
+      })
       : [],
     edits: parseEdits(d.edits),
   };
 }
 
+/**
+ * As edições da legenda são guardadas pela chave "início da palavra" ("12.34"). Quando os tempos das
+ * palavras mudam (alinhamento ao áudio), as chaves acompanham — nada do que a pessoa marcou se perde.
+ */
+export function remapEditKeys(edits: CaptionEdits, before: TimedWord[], after: TimedWord[]): CaptionEdits {
+  const key = (t: number) => t.toFixed(2);
+  const map = new Map<string, string>();
+  before.forEach((w, i) => { if (after[i]) map.set(key(w.start), key(after[i].start)); });
+  const move = (k: string) => map.get(k) ?? k;
+  return {
+    emphasisOn: edits.emphasisOn.map(move),
+    emphasisOff: edits.emphasisOff.map(move),
+    corrections: Object.fromEntries(Object.entries(edits.corrections).map(([k, v]) => [move(k), v])),
+  };
+}
+
+/**
+ * Retranscreveu: as palavras mudaram (tempos e às vezes a grafia). Cada edição vai para a palavra
+ * nova com o mesmo texto mais perto no tempo (até 1 s); sem ela, para a palavra mais perto (até 0,3 s).
+ * O que não achar par fica de fora (a palavra não existe mais).
+ */
+export function carryEdits(edits: CaptionEdits, before: TimedWord[], after: TimedWord[]): CaptionEdits {
+  const key = (t: number) => t.toFixed(2);
+  const bare = (w: string) => w.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+  const byKey = new Map(before.map((w) => [key(w.start), w]));
+  const move = (k: string): string | null => {
+    const old = byKey.get(k);
+    if (!old) return null;
+    const near = (limit: number, same: boolean) => after
+      .filter((w) => Math.abs(w.start - old.start) <= limit && (!same || bare(w.word) === bare(old.word)))
+      .sort((a, b) => Math.abs(a.start - old.start) - Math.abs(b.start - old.start))[0];
+    const found = near(1, true) ?? near(0.3, false);
+    return found ? key(found.start) : null;
+  };
+  const list = (ks: string[]) => [...new Set(ks.map(move).filter((k): k is string => !!k))];
+  const corrections: Record<string, string> = {};
+  for (const [k, v] of Object.entries(edits.corrections)) {
+    const moved = move(k);
+    if (moved) corrections[moved] = v;
+  }
+  return { emphasisOn: list(edits.emphasisOn), emphasisOff: list(edits.emphasisOff), corrections };
+}
+
 /** Tira os cortes que se sobrepõem a algo já sugerido (garantia do lado do app). */
-export function withoutSuggested<T extends Range>(saved: SavedVideo, cuts: T[]): T[] {
+export function withoutSuggested<T extends Range & { segments?: Range[] }>(saved: SavedVideo, cuts: T[]): T[] {
   const overlaps = (a: Range, b: Range) => Math.max(a.start, b.start) < Math.min(a.end, b.end) - 0.5;
-  return cuts.filter((c) => !saved.suggested.some((s) => overlaps(s, c)));
+  const shares = (a: Range[], b: Range[]) => a.some((x) => b.some((y) => overlaps(x, y)));
+  return cuts.filter((c) => !saved.suggested.some((s) => shares(cutPieces(s), cutPieces(c))));
 }
 
 /** Acrescenta os novos cortes ao histórico (sem duplicar o mesmo intervalo), mantendo os mais recentes. */

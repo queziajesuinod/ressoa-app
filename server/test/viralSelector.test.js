@@ -93,3 +93,91 @@ test('"more cuts": already suggested ranges are never returned again and go to t
   assert.match(sent.user, /JÁ SUGERIDOS/);
   assert.match(sent.user, /\[50\.0–95\.0\] Deus não desiste de você — gancho: "Frase 10\."/);
 });
+
+// ---------- montagem com vários trechos (clip-builder do corte-viral) ----------
+
+const { fitPieces } = require('../desktop/cutMontage');
+const { clipPieces } = require('../desktop/aiService');
+
+const montage = (segments, over = {}) => moment({ start: undefined, end: undefined, segments, ...over });
+
+test('a cut can jump: highlight first, then context and payoff, each piece on sentence edges', () => {
+  const { clips, rejected } = selectMoments([
+    montage([
+      { start: 120.2, end: 129, role: 'gancho' }, // frases 24-25 (o highlight vem depois no vídeo)
+      { start: 60, end: 74.5, role: 'contexto' }, // frases 12-14
+      { start: 90, end: 109, role: 'payoff' }, // frases 18-21 (pula 75-90: enrolação)
+    ]),
+  ], SEGMENTS, { count: 3, durationSeconds: 300 });
+  assert.deepEqual(rejected, []);
+  assert.equal(clips.length, 1);
+  assert.deepEqual(clips[0].segments.map((p) => [p.startSeconds, p.endSeconds, p.role]), [
+    [120, 129.8, 'gancho'], [60, 74.8, 'contexto'], [90, 109.8, 'payoff'],
+  ]);
+  assert.equal(clips[0].startSeconds, 60);
+  assert.equal(clips[0].endSeconds, 129.8);
+});
+
+test('pieces that follow each other in the video become one piece', () => {
+  const r = fitPieces(montage([{ start: 50, end: 69, role: 'gancho' }, { start: 70, end: 94, role: 'payoff' }]), SEGMENTS, 300);
+  assert.deepEqual(r.pieces.map((p) => [p.start, p.end]), [[50, 94.8]]);
+});
+
+test('a montage that repeats a piece, spans different talks or is too long is rejected', () => {
+  assert.match(fitPieces(montage([{ start: 50, end: 70 }, { start: 60, end: 90 }]), SEGMENTS, 300).error, /repete/);
+  const far = Array.from({ length: 200 }, (_, i) => ({ start: i * 5, end: i * 5 + 4.8, text: `F${i}.` }));
+  assert.match(fitPieces(montage([{ start: 0, end: 20 }, { start: 900, end: 920 }]), far, 1000).error, /distantes/);
+  const withShort = [{ start: 0, end: 1, text: 'Sim.' }, ...SEGMENTS.slice(1)];
+  assert.match(fitPieces(montage([{ start: 0, end: 1 }, { start: 40, end: 80 }]), withShort, 300).error, /picote/);
+  assert.match(fitPieces(montage(Array.from({ length: 7 }, (_, i) => ({ start: i * 20, end: i * 20 + 6 }))), SEGMENTS, 300).error, /picotado/);
+});
+
+test('a montage over 60 s loses sentences from its longest middle piece, never the payoff', () => {
+  const r = fitPieces(montage([
+    { start: 0, end: 39, role: 'gancho' }, { start: 100, end: 129, role: 'payoff' },
+  ]), SEGMENTS, 300);
+  const total = r.pieces.reduce((s, p) => s + p.end - p.start, 0);
+  assert.ok(total <= 60, `total ${total}`);
+  assert.deepEqual([r.pieces[1].start, r.pieces[1].end], [100, 129.8]);
+});
+
+test('"more cuts" never reuses any piece of a montage already suggested', () => {
+  const existing = [{ start: 60, end: 129.8, title: 'Montado', hook: '', segments: [{ start: 120, end: 129.8 }, { start: 60, end: 74.8 }] }];
+  const { clips, rejected } = selectMoments(
+    [moment({ title: 'Usa o meio', start: 80, end: 119 }), moment({ title: 'Reusa', start: 61, end: 100 })],
+    SEGMENTS, { count: 5, durationSeconds: 300, existing },
+  );
+  assert.deepEqual(clips.map((c) => c.title), ['Usa o meio'], 'o intervalo 75-120 ficou livre: pode virar corte');
+  assert.deepEqual(rejected.map((r) => r.reason), ['já sugerido antes']);
+});
+
+test('the AI service measures music over every piece of a montage', () => {
+  assert.deepEqual(clipPieces({ startSeconds: 0, endSeconds: 100, segments: [{ startSeconds: 50, endSeconds: 60 }, { startSeconds: 0, endSeconds: 10 }] }),
+    [{ start: 50, end: 60 }, { start: 0, end: 10 }]);
+  assert.deepEqual(clipPieces({ startSeconds: 5, endSeconds: 45 }), [{ start: 5, end: 45 }]);
+});
+
+test('roles in English or with accents are understood', () => {
+  const r = fitPieces(montage([{ start: 120, end: 129, role: 'Hook' }, { start: 60, end: 74.5, role: 'Contexto' }, { start: 90, end: 109, role: 'conclusão' }]), SEGMENTS, 300);
+  assert.deepEqual(r.pieces.map((p) => p.role), ['gancho', 'contexto', 'payoff']);
+});
+
+test('a short filler piece in the middle is dropped; the hook and payoff stay', () => {
+  const withShort = SEGMENTS.map((s, i) => (i === 16 ? { ...s, end: s.start + 2 } : s)); // frase 16 = 2 s ("sabe, queridos")
+  const r = fitPieces(montage([
+    { start: 120, end: 129, role: 'gancho' }, { start: 80, end: 82, role: 'desenvolvimento' }, { start: 50, end: 74.5, role: 'contexto' }, { start: 90, end: 104, role: 'payoff' },
+  ]), withShort, 300);
+  assert.deepEqual(r.pieces.map((p) => p.role), ['gancho', 'contexto', 'payoff']);
+});
+
+test('the cut selector asks Claude first (overridable by CUTS_AI_PROVIDERS)', async () => {
+  let sent;
+  const llm = { generateJson: async (req) => { sent = req; return { parsed: { moments: [] }, provider: 'fake' }; } };
+  await createViralSelector(llm)(SEGMENTS, { count: 3, durationSeconds: 300 });
+  assert.deepEqual(sent.providers, ['claude', 'gemini', 'groq']);
+  process.env.CUTS_AI_PROVIDERS = 'gemini';
+  try {
+    await createViralSelector(llm)(SEGMENTS, { count: 3, durationSeconds: 300 });
+    assert.deepEqual(sent.providers, ['gemini']);
+  } finally { delete process.env.CUTS_AI_PROVIDERS; }
+});

@@ -4,7 +4,7 @@ import { validateProject } from "../src/core/model";
 import type { MediaAsset } from "../src/core/types";
 import { buildCutsProject } from "../src/ressoa/cuts/buildCutsProject";
 import {
-  applyTemplateToContent, autoEmphasis, entranceKeyframes, groupBlocks, layoutBlock, timelineWords,
+  applyTemplateToContent, autoEmphasis, captionLead, entranceKeyframes, groupBlocks, layoutBlock, timelineWords,
   CAPTION_TRACK_NAME, type CaptionWord, type Measure,
 } from "../src/ressoa/captions/engine";
 import { BUILT_IN_TEMPLATES, normalizeTemplate } from "../src/ressoa/captions/templates";
@@ -76,7 +76,10 @@ describe("layout", () => {
   it("revela palavra por palavra quando o modelo pede", () => {
     const [block] = groupBlocks([W("quando", 0), W("pregamos", 0.4)], PREGACAO, new Set());
     const placed = layoutBlock(block, PREGACAO, CANVAS, measure);
-    expect(placed.map((p) => p.start)).toEqual([0, 0.4]);
+    // Cada palavra entra um pouco ANTES de ser dita (a entrada termina legível na hora da fala).
+    expect(placed[0].start).toBe(0);
+    expect(placed[1].start).toBeCloseTo(0.4 - captionLead(PREGACAO), 5);
+    expect(placed[1].start).toBeLessThan(0.4);
     expect(new Set(placed.map((p) => p.end)).size).toBe(1); // somem juntas
   });
 
@@ -120,7 +123,7 @@ describe("aplicar ao timeline", () => {
     const none = { ...PREGACAO, emphasisPerCut: 0 };
     const { content } = applyTemplateToContent(project, asset, transcript, none, measure, { emphasisOn: [key], corrections: { [key]: "Jesus" } });
     const emph = content.clips.filter((c) => c.text?.fontFamily === "Playfair Display Italic");
-    expect(emph.map((c) => c.text!.text)).toEqual(["jesus"]); // minúsculas no modelo Pregação
+    expect(emph.map((c) => c.text!.text)).toEqual(["Jesus"]); // nome próprio fica com maiúscula até no modelo em minúsculas
     const auto = applyTemplateToContent(project, asset, transcript, PREGACAO, measure).content.clips.filter((c) => c.text?.fontFamily === "Playfair Display Italic");
     const offKey = words.find((w) => auto.some((c) => c.text!.text === w.word.toLowerCase()))!.key;
     const off = applyTemplateToContent(project, asset, transcript, PREGACAO, measure, { emphasisOff: [offKey] }).content.clips
@@ -183,5 +186,27 @@ describe("5b: karaokê, espalhado e modelos novos", () => {
       expect(timelines, template.id).toBe(1);
       validateProject(JSON.parse(JSON.stringify(next)));
     }
+  });
+});
+
+describe("nomes de pessoas e lugares", () => {
+  it("keep their capital letter even in a lowercase style, from the list, from the whisper and from corrections", async () => {
+    const { properNounIndexes } = await import("../src/ressoa/captions/properNouns");
+    const words = ["Ele", "foi", "ao", "mar", "da", "galiléia", "com", "Getsemane", "e", "depois", "o", "getsemane", "ficou", "longe.", "Ninguém", "viu", "jesus", "nem", "os", "atos", "dele"]
+      .map((word) => ({ word }));
+    const proper = properNounIndexes(words);
+    const pick = [...proper].sort((a, b) => a - b).map((i) => words[i].word);
+    expect(pick).toEqual(["mar", "galiléia", "Getsemane", "getsemane", "jesus"]); // "da" (ligação), "Ninguém" (começo de frase) e "atos" (comum) ficam
+    const corrected = properNounIndexes([{ word: "o" }, { word: "Arão" }], new Set([1]));
+    expect([...corrected]).toEqual([1]); // correção escrita com maiúscula
+  });
+
+  it("the styled caption shows them capitalized in the lowercase Pregação style", () => {
+    const asset: MediaAsset = { id: "a1", name: "c.mp4", path: "C:\\c.mp4", url: "x", kind: "video", duration: 600, width: 1920, height: 1080, fps: 30, hasAudio: true };
+    const words = [W("o", 1), W("mar", 1.3), W("morto", 1.6), W("de", 1.9), W("israel", 2.2)];
+    const content = buildCutsProject({ asset, words: words.map((w) => ({ word: w.word, start: w.start + 100, end: w.end + 100 })), videoType: "culto", projectName: "x", cuts: [{ start: 100, end: 140, title: "A" }] });
+    const r = applyTemplateToContent(content, asset, words.map((w) => ({ word: w.word, start: w.start + 100, end: w.end + 100 })), PREGACAO, measure);
+    const texts = r.content.clips.filter((c) => c.text && c.trackId === r.content.tracks.find((t) => t.name === CAPTION_TRACK_NAME)!.id).map((c) => c.text!.text);
+    expect(texts).toEqual(expect.arrayContaining(["Mar", "Morto", "Israel", "o"]));
   });
 });

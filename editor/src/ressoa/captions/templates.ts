@@ -8,7 +8,36 @@ export interface CaptionFontSpec {
   color: string;
 }
 
-export type CaptionEntrance = "corte" | "fade" | "desfoque" | "pop" | "sobe";
+/** "mola": entra mexendo escala, altura e opacidade juntas, passa um pouco do ponto e assenta. */
+export type CaptionEntrance = "corte" | "fade" | "desfoque" | "pop" | "sobe" | "mola" | "voar" | "giro" | "elastico" | "queda";
+export const ENTRANCE_IDS: readonly CaptionEntrance[] = ["corte", "fade", "desfoque", "pop", "sobe", "mola", "voar", "giro", "elastico", "queda"];
+export type CaptionAlign = "centro" | "esquerda" | "direita";
+
+/** Fase 7: a palavra que está sendo FALADA ganha cor e/ou caixa própria. */
+export interface CaptionHighlight {
+  /** "atual": só a palavra dita agora; "acumula": fica acesa depois de dita. */
+  mode: "atual" | "acumula";
+  /** Cor da palavra falada (null = mantém a cor). */
+  color: string | null;
+  /** Caixa atrás da palavra falada (null = sem caixa). */
+  box: string | null;
+}
+
+/** Fase 7: a cor de acento troca a cada bloco (rodízio). */
+export interface CaptionColorCycle {
+  colors: string[];
+  /** "destaque": destaques e palavra falada; "todas": todas as palavras do bloco. */
+  target: "destaque" | "todas";
+}
+
+/** Fase 7: a palavra mais forte do corte (dita mais alto entre os destaques) vira "soco". */
+export interface CaptionPunch {
+  color: string;
+  /** Tamanho = corpo × isto. */
+  scale: number;
+}
+/** "rapida": some em metade do tempo da entrada, e só quando há respiro antes do próximo bloco. */
+export type CaptionExit = "corte" | "fade" | "rapida";
 export type CaptionLayout = "linha" | "empilhado" | "espalhado";
 export type CaptionCase = "original" | "minusculas" | "maiusculas";
 
@@ -31,9 +60,24 @@ export interface CaptionTemplate {
   /** Espaçamento entre letras, em fração do tamanho (ex.: -0.03 = mais junto). */
   letterSpacing: number;
   stroke: { color: string; width: number };
-  shadow: { color: string; blur: number; offsetY: number } | null;
-  /** Caixa atrás de cada palavra (null = sem caixa). */
+  /** offsetX (Fase 7): com desfoque 0 vira a "sombra dura" deslocada. */
+  shadow: { color: string; blur: number; offsetY: number; offsetX?: number } | null;
+  /** Caixa atrás de cada palavra (null = sem caixa). Palavras vizinhas encostam: vira uma faixa. */
   box: string | null;
+  /** Fase 7: cantos da caixa, em fração do tamanho (0 = reto, 0,5 = pílula). */
+  boxRadius?: number;
+  /** Fase 7: alinhamento das linhas (o centro respeita a zona segura). */
+  align?: CaptionAlign;
+  /** Fase 7: espaço entre linhas (multiplica o espaçamento do layout). */
+  lineSpacing?: number;
+  /** Fase 7: cor/caixa na palavra que está sendo falada. */
+  highlight?: CaptionHighlight | null;
+  /** Fase 7: rodízio da cor de acento a cada bloco. */
+  colorCycle?: CaptionColorCycle | null;
+  /** Fase 7: palavra-soco (o destaque dito mais alto do corte). */
+  punch?: CaptionPunch | null;
+  /** Fase 7: números ("3", "mil", "doze") entram como destaque. */
+  emphasizeNumbers?: boolean;
   layout: CaptionLayout;
   /** Centro do bloco, em fração da altura (0 = topo, 1 = base). */
   positionY: number;
@@ -55,15 +99,38 @@ export interface CaptionTemplate {
     duration: number;
     /** "palavra" = cada palavra aparece quando é falada; "bloco" = o bloco inteiro de uma vez. */
     reveal: "palavra" | "bloco";
-    exit: "corte" | "fade";
+    exit: CaptionExit;
     /** Karaokê: o bloco aparece apagado e cada palavra acende quando é falada. */
     karaoke: boolean;
     /** Opacidade das palavras ainda não faladas (karaokê). */
     dimOpacity: number;
+    /** Bloco inteiro: cada palavra entra este tanto (s) depois da anterior. 0 = todas juntas. */
+    stagger?: number;
+    /** A força da entrada acompanha o volume da voz naquela palavra (dita mais alto, entra mais forte). */
+    followVolume?: boolean;
+    /** Quem fala rápido: a entrada encurta para a frase ficar inteira na tela. Padrão: ligado. */
+    paceToSpeech?: boolean;
   };
   /** Quantas palavras de destaque por corte (escolha automática; dá para trocar à mão). */
   emphasisPerCut: number;
+  /** A legenda sai de cima do rosto de quem fala (acha o rosto no vídeo). Padrão: ligado. */
+  avoidFace?: boolean;
+  /** Fase 6b: efeitos na legenda. */
+  vfx: CaptionVfx;
 }
+
+export interface CaptionVfx {
+  /** Brilho em volta das letras (cor) — substitui a sombra. null = sem brilho. */
+  glow: string | null;
+  /** Sublinhado nas palavras de destaque (cor). null = sem. */
+  underlineEmphasis: string | null;
+  /** Palavra de destaque entra com impacto e tremor curto ("carimbo"). */
+  stamp: boolean;
+  /** Palavra de destaque "respira" (pulsa de leve) enquanto está na tela. */
+  breathe?: boolean;
+}
+
+export const NO_VFX: CaptionVfx = { glow: null, underlineEmphasis: null, stamp: false };
 
 const WHITE = "#FAF9F6";
 
@@ -87,8 +154,9 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     positionY: 0.5,
     maxLineWidth: 0.82,
     grouping: { maxWords: 3, pauseSeconds: 0.45, maxSeconds: 3.2, emphasisAlone: false },
-    animation: { entrance: "desfoque", duration: 0.22, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    animation: { entrance: "desfoque", duration: 0.22, reveal: "palavra", exit: "rapida", karaoke: false, dimOpacity: 0.45, followVolume: true },
     emphasisPerCut: 3,
+    vfx: { ...NO_VFX, breathe: true },
   },
   {
     id: "corte-seco",
@@ -111,6 +179,7 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     grouping: { maxWords: 3, pauseSeconds: 0.34, maxSeconds: 0.9, emphasisAlone: true },
     animation: { entrance: "corte", duration: 0, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
     emphasisPerCut: 3,
+    vfx: NO_VFX,
   },
   {
     id: "contorno",
@@ -131,8 +200,9 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     positionY: 0.62,
     maxLineWidth: 0.86,
     grouping: { maxWords: 3, pauseSeconds: 0.4, maxSeconds: 1.6, emphasisAlone: false },
-    animation: { entrance: "pop", duration: 0.18, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    animation: { entrance: "mola", duration: 0.26, reveal: "bloco", exit: "rapida", karaoke: false, dimOpacity: 0.45, stagger: 0.067, followVolume: true },
     emphasisPerCut: 4,
+    vfx: { glow: null, underlineEmphasis: null, stamp: true },
   },
   {
     id: "editorial",
@@ -153,8 +223,9 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     positionY: 0.64,
     maxLineWidth: 0.84,
     grouping: { maxWords: 4, pauseSeconds: 0.4, maxSeconds: 2, emphasisAlone: false },
-    animation: { entrance: "sobe", duration: 0.2, reveal: "bloco", exit: "fade", karaoke: false, dimOpacity: 0.45 },
+    animation: { entrance: "sobe", duration: 0.2, reveal: "bloco", exit: "fade", karaoke: false, dimOpacity: 0.45, stagger: 0.05 },
     emphasisPerCut: 3,
+    vfx: { glow: null, underlineEmphasis: "#EEBE22", stamp: false },
   },
   {
     id: "espalhado",
@@ -177,6 +248,7 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     grouping: { maxWords: 5, pauseSeconds: 0.5, maxSeconds: 3.6, emphasisAlone: false },
     animation: { entrance: "desfoque", duration: 0.2, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
     emphasisPerCut: 2,
+    vfx: NO_VFX,
   },
   {
     id: "karaoke",
@@ -199,6 +271,7 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     grouping: { maxWords: 4, pauseSeconds: 0.45, maxSeconds: 2.2, emphasisAlone: false },
     animation: { entrance: "pop", duration: 0.16, reveal: "bloco", exit: "corte", karaoke: true, dimOpacity: 0.4 },
     emphasisPerCut: 3,
+    vfx: NO_VFX,
   },
   {
     id: "gigante",
@@ -219,8 +292,124 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     positionY: 0.55,
     maxLineWidth: 0.9,
     grouping: { maxWords: 1, pauseSeconds: 0.35, maxSeconds: 0.9, emphasisAlone: true },
-    animation: { entrance: "pop", duration: 0.14, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    animation: { entrance: "mola", duration: 0.24, reveal: "bloco", exit: "rapida", karaoke: false, dimOpacity: 0.45, followVolume: true },
     emphasisPerCut: 4,
+    vfx: { ...NO_VFX, breathe: true },
+  },
+  {
+    id: "trailer",
+    name: "Trailer",
+    description: "Cinema: letras condensadas, espaçadas e em maiúsculas; o destaque cresce em serifa; entra e sai devagar.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Archivo Narrow", weight: 700, italic: false, color: "#F4EFE6" },
+      emphasis: { family: "Fraunces", weight: 900, italic: false, color: "#F4EFE6" },
+    },
+    sizes: { body: 66, emphasisScale: 1.6, connectorScale: 0.8 },
+    textCase: "maiusculas",
+    letterSpacing: 0.09,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#000000A6", blur: 20, offsetY: 4 },
+    box: null,
+    layout: "linha",
+    positionY: 0.6,
+    maxLineWidth: 0.8,
+    grouping: { maxWords: 3, pauseSeconds: 0.5, maxSeconds: 2.4, emphasisAlone: true },
+    animation: { entrance: "fade", duration: 0.3, reveal: "bloco", exit: "fade", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 3,
+    vfx: { glow: null, underlineEmphasis: null, stamp: false },
+  },
+  {
+    id: "documentario",
+    name: "Documentário",
+    description: "Sóbrio: frase inteira embaixo, letra limpa; o destaque em serifa itálica clara.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 600, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Fraunces Italic", weight: 600, italic: true, color: "#F2D7A0" },
+    },
+    sizes: { body: 52, emphasisScale: 1.15, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: -0.01,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#000000B3", blur: 12, offsetY: 3 },
+    box: null,
+    layout: "linha",
+    positionY: 0.76,
+    maxLineWidth: 0.86,
+    grouping: { maxWords: 6, pauseSeconds: 0.5, maxSeconds: 3, emphasisAlone: false },
+    animation: { entrance: "fade", duration: 0.18, reveal: "bloco", exit: "fade", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 2,
+    vfx: { glow: null, underlineEmphasis: null, stamp: false },
+  },
+  {
+    id: "thriller",
+    name: "Thriller",
+    description: "Tensão: maiúsculas frias, poucas palavras por vez; o destaque vermelho entra como carimbo.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Archivo Narrow", weight: 700, italic: false, color: "#E6E8EB" },
+      emphasis: { family: "Archivo Black", weight: 900, italic: false, color: "#D7263D" },
+    },
+    sizes: { body: 70, emphasisScale: 1.3, connectorScale: 0.85 },
+    textCase: "maiusculas",
+    letterSpacing: 0.03,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#000000CC", blur: 16, offsetY: 2 },
+    box: null,
+    layout: "linha",
+    positionY: 0.62,
+    maxLineWidth: 0.78,
+    grouping: { maxWords: 2, pauseSeconds: 0.35, maxSeconds: 1.4, emphasisAlone: true },
+    animation: { entrance: "corte", duration: 0, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 3,
+    vfx: { glow: null, underlineEmphasis: null, stamp: true },
+  },
+  {
+    id: "revista",
+    name: "Revista",
+    description: "Editorial de capa: serifa forte empilhada; o destaque em itálico colorido e sublinhado.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Fraunces", weight: 800, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Fraunces Italic", weight: 700, italic: true, color: "#F25C54" },
+    },
+    sizes: { body: 84, emphasisScale: 1.5, connectorScale: 0.55 },
+    textCase: "minusculas",
+    letterSpacing: -0.03,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#00000099", blur: 14, offsetY: 4 },
+    box: null,
+    layout: "empilhado",
+    positionY: 0.5,
+    maxLineWidth: 0.82,
+    grouping: { maxWords: 3, pauseSeconds: 0.45, maxSeconds: 3, emphasisAlone: false },
+    animation: { entrance: "sobe", duration: 0.22, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 3,
+    vfx: { glow: null, underlineEmphasis: "#F25C54", stamp: false },
+  },
+  {
+    id: "comedia",
+    name: "Comédia",
+    description: "Leve e rápida: letras grossas com contorno, duas palavras por vez, destaque amarelo com pop.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Archivo Black", weight: 900, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Archivo Black", weight: 900, italic: false, color: "#FFD23F" },
+    },
+    sizes: { body: 80, emphasisScale: 1.25, connectorScale: 0.9 },
+    textCase: "minusculas",
+    letterSpacing: -0.02,
+    stroke: { color: "#000000", width: 8 },
+    shadow: null,
+    box: null,
+    layout: "linha",
+    positionY: 0.64,
+    maxLineWidth: 0.84,
+    grouping: { maxWords: 2, pauseSeconds: 0.35, maxSeconds: 1.2, emphasisAlone: false },
+    animation: { entrance: "mola", duration: 0.24, reveal: "bloco", exit: "rapida", karaoke: false, dimOpacity: 0.45, stagger: 0.067, followVolume: true },
+    emphasisPerCut: 4,
+    vfx: { glow: null, underlineEmphasis: null, stamp: true },
   },
   {
     id: "simples",
@@ -243,6 +432,207 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     grouping: { maxWords: 6, pauseSeconds: 0.45, maxSeconds: 2.5, emphasisAlone: false },
     animation: { entrance: "corte", duration: 0, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
     emphasisPerCut: 0,
+    vfx: NO_VFX,
+  },
+  // ——— Fase 7: modelos com as opções novas (cor na palavra falada, caixa, sombra dura, rodízio, soco) ———
+  {
+    id: "contorno-forte",
+    name: "Contorno forte",
+    description: "Maiúsculas grossas com contorno e sombra dura; a palavra falada fica vermelha e a mais forte do corte vira soco verde-limão.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Archivo Black", weight: 900, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Archivo Black", weight: 900, italic: false, color: "#FFE14D" },
+    },
+    sizes: { body: 76, emphasisScale: 1.25, connectorScale: 0.85 },
+    textCase: "maiusculas",
+    letterSpacing: -0.01,
+    stroke: { color: "#000000", width: 9 },
+    shadow: { color: "#000000", blur: 0, offsetY: 7, offsetX: 5 },
+    box: null,
+    layout: "linha",
+    positionY: 0.64,
+    maxLineWidth: 0.84,
+    grouping: { maxWords: 3, pauseSeconds: 0.4, maxSeconds: 1.6, emphasisAlone: false },
+    animation: { entrance: "pop", duration: 0.18, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45, followVolume: true },
+    emphasisPerCut: 3,
+    vfx: NO_VFX,
+    highlight: { mode: "atual", color: "#FF3B30", box: null },
+    punch: { color: "#C6FF00", scale: 1.6 },
+    emphasizeNumbers: true,
+  },
+  {
+    id: "pilula",
+    name: "Pílula",
+    description: "Texto escuro numa pílula clara de cantos redondos, duas palavras por vez, sem animação. Limpo e legível.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 800, italic: false, color: "#1B1B1F" },
+      emphasis: { family: "Inter", weight: 900, italic: false, color: "#C2185B" },
+    },
+    sizes: { body: 64, emphasisScale: 1, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: -0.01,
+    stroke: { color: "#000000", width: 0 },
+    shadow: null,
+    box: "#FFE3EC",
+    boxRadius: 0.5,
+    layout: "linha",
+    positionY: 0.7,
+    maxLineWidth: 0.8,
+    grouping: { maxWords: 2, pauseSeconds: 0.4, maxSeconds: 1.4, emphasisAlone: false },
+    animation: { entrance: "corte", duration: 0, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 2,
+    vfx: NO_VFX,
+  },
+  {
+    id: "caixa-na-fala",
+    name: "Caixa na fala",
+    description: "Uma caixa colorida pula para a palavra que está sendo dita. Bom para aula e explicação.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 800, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Inter", weight: 900, italic: false, color: "#FFFFFF" },
+    },
+    sizes: { body: 66, emphasisScale: 1.1, connectorScale: 0.9 },
+    textCase: "original",
+    letterSpacing: -0.01,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#0000008C", blur: 12, offsetY: 3 },
+    box: null,
+    boxRadius: 0.22,
+    layout: "linha",
+    positionY: 0.68,
+    maxLineWidth: 0.84,
+    grouping: { maxWords: 3, pauseSeconds: 0.4, maxSeconds: 2, emphasisAlone: false },
+    animation: { entrance: "fade", duration: 0.14, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 0,
+    vfx: NO_VFX,
+    highlight: { mode: "atual", color: null, box: "#E0218A" },
+  },
+  {
+    id: "ciclo-de-cores",
+    name: "Ciclo de cores",
+    description: "Karaokê com contorno: as palavras acendem quando faladas e a cor troca a cada bloco (ciano, rosa, limão).",
+    builtIn: true,
+    fonts: {
+      base: { family: "Archivo Black", weight: 900, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Archivo Black", weight: 900, italic: false, color: "#2EE6D6" },
+    },
+    sizes: { body: 74, emphasisScale: 1.2, connectorScale: 0.85 },
+    textCase: "maiusculas",
+    letterSpacing: -0.01,
+    stroke: { color: "#000000", width: 7 },
+    shadow: null,
+    box: null,
+    layout: "linha",
+    positionY: 0.64,
+    maxLineWidth: 0.84,
+    grouping: { maxWords: 3, pauseSeconds: 0.4, maxSeconds: 1.8, emphasisAlone: false },
+    animation: { entrance: "fade", duration: 0.12, reveal: "bloco", exit: "corte", karaoke: true, dimOpacity: 0.55 },
+    emphasisPerCut: 2,
+    vfx: NO_VFX,
+    highlight: { mode: "acumula", color: "#2EE6D6", box: null },
+    colorCycle: { colors: ["#2EE6D6", "#FF4FA3", "#C6FF00"], target: "destaque" },
+  },
+  {
+    id: "condensada-neon",
+    name: "Condensada neon",
+    description: "Letras altas e estreitas com sombra dura; o destaque em verde neon entra voando.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Archivo Narrow", weight: 700, italic: false, color: "#F4F4F4" },
+      emphasis: { family: "Archivo Black", weight: 900, italic: false, color: "#39FF14" },
+    },
+    sizes: { body: 92, emphasisScale: 1.15, connectorScale: 0.75 },
+    textCase: "maiusculas",
+    letterSpacing: 0.01,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#000000E6", blur: 0, offsetY: 6, offsetX: 5 },
+    box: null,
+    layout: "empilhado",
+    positionY: 0.56,
+    maxLineWidth: 0.8,
+    lineSpacing: 0.95,
+    grouping: { maxWords: 3, pauseSeconds: 0.4, maxSeconds: 2.2, emphasisAlone: false },
+    animation: { entrance: "voar", duration: 0.2, reveal: "palavra", exit: "rapida", karaoke: false, dimOpacity: 0.45, followVolume: true },
+    emphasisPerCut: 3,
+    vfx: NO_VFX,
+  },
+  {
+    id: "fita-amarela",
+    name: "Fita amarela",
+    description: "Texto escuro numa fita amarela contínua; a palavra falada fica azul.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 800, italic: false, color: "#111111" },
+      emphasis: { family: "Inter", weight: 900, italic: false, color: "#111111" },
+    },
+    sizes: { body: 62, emphasisScale: 1, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: -0.01,
+    stroke: { color: "#000000", width: 0 },
+    shadow: null,
+    box: "#FFE500",
+    boxRadius: 0.06,
+    layout: "linha",
+    positionY: 0.72,
+    maxLineWidth: 0.86,
+    grouping: { maxWords: 4, pauseSeconds: 0.45, maxSeconds: 2.2, emphasisAlone: false },
+    animation: { entrance: "sobe", duration: 0.16, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 0,
+    vfx: NO_VFX,
+    highlight: { mode: "atual", color: "#1F4FFF", box: null },
+  },
+  {
+    id: "gigante",
+    name: "Gigante",
+    description: "Uma palavra por vez, enorme, alternando branco e amarelo, com contorno e sombra dura; entra elástica.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Fraunces", weight: 900, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Fraunces Italic", weight: 900, italic: true, color: "#FFD23F" },
+    },
+    sizes: { body: 140, emphasisScale: 1.15, connectorScale: 0.7 },
+    textCase: "minusculas",
+    letterSpacing: -0.03,
+    stroke: { color: "#000000", width: 8 },
+    shadow: { color: "#000000", blur: 0, offsetY: 8, offsetX: 6 },
+    box: null,
+    layout: "linha",
+    positionY: 0.55,
+    maxLineWidth: 0.86,
+    grouping: { maxWords: 1, pauseSeconds: 0.35, maxSeconds: 1, emphasisAlone: true },
+    animation: { entrance: "elastico", duration: 0.26, reveal: "bloco", exit: "corte", karaoke: false, dimOpacity: 0.45, followVolume: true },
+    emphasisPerCut: 3,
+    vfx: NO_VFX,
+    colorCycle: { colors: ["#FFFFFF", "#FFD23F"], target: "todas" },
+  },
+  {
+    id: "documentario",
+    name: "Documentário",
+    description: "Sóbrio, alinhado à esquerda, letra leve; o destaque em serifa itálica cai no lugar. Números destacados.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 400, italic: false, color: "#F2F2F2" },
+      emphasis: { family: "Fraunces Italic", weight: 600, italic: true, color: "#F2C14E" },
+    },
+    sizes: { body: 60, emphasisScale: 1.3, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: 0,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#000000A6", blur: 14, offsetY: 3 },
+    box: null,
+    layout: "linha",
+    align: "esquerda",
+    lineSpacing: 1.1,
+    positionY: 0.74,
+    maxLineWidth: 0.78,
+    grouping: { maxWords: 5, pauseSeconds: 0.45, maxSeconds: 2.6, emphasisAlone: false },
+    animation: { entrance: "queda", duration: 0.22, reveal: "palavra", exit: "fade", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 2,
+    vfx: NO_VFX,
+    emphasizeNumbers: true,
   },
 ];
 
@@ -294,9 +684,13 @@ export function normalizeTemplate(input: unknown, base: CaptionTemplate = BUILT_
       width: clampNum(stroke.width, 0, 30, base.stroke.width),
     },
     shadow: shadow && isColor(shadow.color)
-      ? { color: shadow.color, blur: clampNum(shadow.blur, 0, 60, 10), offsetY: clampNum(shadow.offsetY, -40, 40, 4) }
+      ? {
+        color: shadow.color, blur: clampNum(shadow.blur, 0, 60, 10), offsetY: clampNum(shadow.offsetY, -40, 40, 4),
+        ...(shadow.offsetX !== undefined ? { offsetX: clampNum(shadow.offsetX, -40, 40, 0) } : {}),
+      }
       : null,
     box: t.box === null ? null : isColor(t.box) ? String(t.box) : base.box,
+    ...optionalExtras(t, base),
     layout: pick(t.layout, ["linha", "empilhado", "espalhado"] as const, base.layout),
     positionY: clampNum(t.positionY, 0.12, 0.86, base.positionY),
     maxLineWidth: clampNum(t.maxLineWidth, 0.3, 0.9, base.maxLineWidth),
@@ -307,13 +701,68 @@ export function normalizeTemplate(input: unknown, base: CaptionTemplate = BUILT_
       emphasisAlone: typeof grouping.emphasisAlone === "boolean" ? grouping.emphasisAlone : base.grouping.emphasisAlone,
     },
     animation: {
-      entrance: pick(animation.entrance, ["corte", "fade", "desfoque", "pop", "sobe"] as const, base.animation.entrance),
+      entrance: pick(animation.entrance, ENTRANCE_IDS, base.animation.entrance),
       duration: clampNum(animation.duration, 0, 1, base.animation.duration),
       reveal: pick(animation.reveal, ["palavra", "bloco"] as const, base.animation.reveal),
-      exit: pick(animation.exit, ["corte", "fade"] as const, base.animation.exit),
+      exit: pick(animation.exit, ["corte", "fade", "rapida"] as const, base.animation.exit),
       karaoke: typeof animation.karaoke === "boolean" ? animation.karaoke : base.animation.karaoke,
       dimOpacity: clampNum(animation.dimOpacity, 0.1, 0.9, base.animation.dimOpacity),
+      // Campos novos (opcionais): só aparecem se o modelo ou a base os têm — modelos antigos ficam iguais.
+      ...("stagger" in animation || base.animation.stagger !== undefined
+        ? { stagger: clampNum(animation.stagger, 0, 0.2, base.animation.stagger ?? 0) } : {}),
+      ...("followVolume" in animation || base.animation.followVolume !== undefined
+        ? { followVolume: typeof animation.followVolume === "boolean" ? animation.followVolume : base.animation.followVolume ?? false } : {}),
+      ...("paceToSpeech" in animation || base.animation.paceToSpeech !== undefined
+        ? { paceToSpeech: typeof animation.paceToSpeech === "boolean" ? animation.paceToSpeech : base.animation.paceToSpeech ?? true } : {}),
     },
     emphasisPerCut: Math.round(clampNum(t.emphasisPerCut, 0, 12, base.emphasisPerCut)),
+    ...("avoidFace" in t || base.avoidFace !== undefined ? { avoidFace: typeof t.avoidFace === "boolean" ? t.avoidFace : base.avoidFace ?? true } : {}),
+    vfx: normalizeVfx(t.vfx, base.vfx ?? NO_VFX),
+  };
+}
+
+const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+const color = (v: unknown, fallback: string | null) => (v === null ? null : isColor(v) ? String(v) : fallback);
+
+/**
+ * Campos da Fase 7 (todos opcionais): só entram no modelo se ele ou a base os têm — modelos
+ * antigos continuam iguais, byte a byte.
+ */
+function optionalExtras(t: Partial<CaptionTemplate>, base: CaptionTemplate): Partial<CaptionTemplate> {
+  const out: Partial<CaptionTemplate> = {};
+  if (has(t, "boxRadius") || base.boxRadius !== undefined) out.boxRadius = clampNum(t.boxRadius, 0, 1, base.boxRadius ?? 0);
+  if (has(t, "align") || base.align !== undefined) out.align = pick(t.align, ["centro", "esquerda", "direita"] as const, base.align ?? "centro");
+  if (has(t, "lineSpacing") || base.lineSpacing !== undefined) out.lineSpacing = clampNum(t.lineSpacing, 0.7, 1.8, base.lineSpacing ?? 1);
+  if (has(t, "emphasizeNumbers") || base.emphasizeNumbers !== undefined) {
+    out.emphasizeNumbers = typeof t.emphasizeNumbers === "boolean" ? t.emphasizeNumbers : base.emphasizeNumbers ?? false;
+  }
+  if (has(t, "highlight") || base.highlight !== undefined) {
+    const h = t.highlight === null ? null : (t.highlight && typeof t.highlight === "object" ? t.highlight : base.highlight) ?? null;
+    const fallback = base.highlight ?? { mode: "atual", color: null, box: null };
+    const hl: CaptionHighlight | null = h
+      ? { mode: pick(h.mode, ["atual", "acumula"] as const, fallback.mode), color: color(h.color, fallback.color), box: color(h.box, fallback.box) }
+      : null;
+    // Sem cor nem caixa não há o que acender.
+    out.highlight = hl && (hl.color || hl.box) ? hl : null;
+  }
+  if (has(t, "colorCycle") || base.colorCycle !== undefined) {
+    const c = t.colorCycle === null ? null : (t.colorCycle && typeof t.colorCycle === "object" ? t.colorCycle : base.colorCycle) ?? null;
+    const colors = c && Array.isArray(c.colors) ? c.colors.filter(isColor).map(String).slice(0, 6) : [];
+    out.colorCycle = c && colors.length >= 2 ? { colors, target: pick(c.target, ["destaque", "todas"] as const, "destaque") } : null;
+  }
+  if (has(t, "punch") || base.punch !== undefined) {
+    const p = t.punch === null ? null : (t.punch && typeof t.punch === "object" ? t.punch : base.punch) ?? null;
+    out.punch = p && isColor(p.color) ? { color: String(p.color), scale: clampNum(p.scale, 0.8, 3.5, 2) } : null;
+  }
+  return out;
+}
+
+function normalizeVfx(input: unknown, base: CaptionVfx): CaptionVfx {
+  const v = (input && typeof input === "object" ? input : {}) as Partial<CaptionVfx>;
+  return {
+    glow: v.glow === null ? null : isColor(v.glow) ? String(v.glow) : base.glow,
+    underlineEmphasis: v.underlineEmphasis === null ? null : isColor(v.underlineEmphasis) ? String(v.underlineEmphasis) : base.underlineEmphasis,
+    stamp: typeof v.stamp === "boolean" ? v.stamp : base.stamp,
+    ...("breathe" in v || base.breathe !== undefined ? { breathe: typeof v.breathe === "boolean" ? v.breathe : base.breathe ?? false } : {}),
   };
 }

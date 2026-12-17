@@ -15,6 +15,8 @@ class AiInputError extends Error {
 
 const MAX_SEGMENTS = 20000;
 const MAX_EXISTING = 300;
+const MAX_WORDS = 100000;
+const MAX_WORD_TEXT = 60;
 const MAX_SEGMENT_TEXT = 2000;
 const MAX_TITLE = 300;
 const MAX_DURATION_SECONDS = 6 * 60 * 60;
@@ -37,6 +39,31 @@ function musicShare(clip, musicSegments) {
   return covered / length;
 }
 
+/** Trechos de um corte (montado ou contínuo), em segundos do vídeo. */
+function clipPieces(clip) {
+  const pieces = Array.isArray(clip.segments) && clip.segments.length
+    ? clip.segments.map((p) => ({ start: Number(p.startSeconds), end: Number(p.endSeconds) }))
+    : [{ start: Number(clip.startSeconds), end: Number(clip.endSeconds) }];
+  return pieces.filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end) && p.end > p.start);
+}
+
+/** Fração do corte (somando todos os trechos) coberta por música/avisos. */
+function piecesMusicShare(pieces, ranges) {
+  const length = pieces.reduce((sum, p) => sum + (p.end - p.start), 0);
+  if (length <= 0) return 0;
+  return pieces.reduce((sum, p) => sum + musicShare(p, ranges) * (p.end - p.start), 0) / length;
+}
+
+/** Corte contínuo passa de 60 s: corta no limite. Montagem já vem conferida pelo seletor. */
+function capClip(clip) {
+  if (Array.isArray(clip.segments) && clip.segments.length > 1) return clip;
+  const endSeconds = Math.min(Number(clip.endSeconds), Number(clip.startSeconds) + CUT_MAX_SECONDS);
+  const segments = Array.isArray(clip.segments) && clip.segments.length
+    ? [{ ...clip.segments[0], endSeconds: Math.min(Number(clip.segments[0].endSeconds), endSeconds) }]
+    : clip.segments;
+  return { ...clip, endSeconds, ...(segments ? { segments } : {}) };
+}
+
 /** Valida e limpa os segmentos vindos do app (só start/end/text). */
 function sanitizeSegments(input) {
   if (!Array.isArray(input) || !input.length) throw new AiInputError('Transcrição vazia: não há trechos para analisar.');
@@ -50,6 +77,22 @@ function sanitizeSegments(input) {
     }
     return { start, end, text };
   });
+}
+
+/** Palavras com tempo (3ª passada: entrada/saída exatas). Opcional; inválidas são descartadas. */
+function sanitizeWords(input) {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) throw new AiInputError('Lista de palavras inválida.');
+  if (input.length > MAX_WORDS) throw new AiInputError('Transcrição longa demais para analisar de uma vez.');
+  return input
+    .map((w) => ({
+      word: typeof (w && w.word) === 'string' ? w.word.slice(0, MAX_WORD_TEXT) : '',
+      start: Number(w && w.start),
+      end: Number(w && w.end),
+      // Pausa real medida no áudio depois da palavra (onde a emenda pode cair).
+      ...(w && w.pause === true ? { pause: true } : {}),
+    }))
+    .filter((w) => w.word.trim() && Number.isFinite(w.start) && Number.isFinite(w.end) && w.start >= 0 && w.end >= w.start);
 }
 
 /**
@@ -67,7 +110,12 @@ function sanitizeExisting(input) {
       throw new AiInputError('Corte já sugerido com tempos inválidos.');
     }
     const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
-    return { start, end, title: text(e.title, 200), hook: text(e.hook, 300) };
+    const segments = Array.isArray(e.segments)
+      ? e.segments.slice(0, 10)
+        .map((p) => ({ start: Number(p && p.start), end: Number(p && p.end) }))
+        .filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end) && p.start >= 0 && p.end > p.start)
+      : [];
+    return { start, end, title: text(e.title, 200), hook: text(e.hook, 300), ...(segments.length ? { segments } : {}) };
   });
 }
 
@@ -81,6 +129,7 @@ function sanitizeExisting(input) {
  */
 function createDesktopAiService({
   transcribe, suggestClips, recordUsage, transcriptionProvider = null, detectInformative = null, studyCaptions = null,
+  directPieces = null,
 }) {
   /** Avisos/vídeos informativos (IA de texto). Falhar aqui não impede os cortes. */
   async function informativeRanges(segments) {
@@ -122,7 +171,7 @@ function createDesktopAiService({
     );
   }
 
-  async function suggest({ auth, segments, title, durationSeconds, videoType, count, existing }) {
+  async function suggest({ auth, segments, words, title, durationSeconds, videoType, count, existing }) {
     let opts;
     try {
       opts = suggestionOptions(videoType, count);
@@ -131,6 +180,7 @@ function createDesktopAiService({
     }
     const clean = sanitizeSegments(segments);
     const already = sanitizeExisting(existing);
+    const timedWords = sanitizeWords(words);
     const duration = Number(durationSeconds);
     if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_DURATION_SECONDS) {
       throw new AiInputError('Duração do vídeo inválida.');
@@ -144,13 +194,13 @@ function createDesktopAiService({
         const music = clean.filter(isMusicSegment);
         const forAi = clean.map((seg) => (isMusicSegment(seg) ? { ...seg, text: '[MÚSICA]' } : seg));
         const [{ clips, provider }, excluded] = await Promise.all([
-          suggestClips(forAi, { ...opts, title: safeTitle, durationSeconds: duration, existing: already }),
+          suggestClips(forAi, { ...opts, title: safeTitle, durationSeconds: duration, existing: already, words: timedWords }),
           informativeRanges(forAi),
         ]);
         const kept = clips
-          .map((c) => ({ ...c, endSeconds: Math.min(Number(c.endSeconds), Number(c.startSeconds) + CUT_MAX_SECONDS) }))
-          .filter((c) => musicShare({ start: Number(c.startSeconds), end: Number(c.endSeconds) }, music) <= MAX_MUSIC_SHARE)
-          .filter((c) => musicShare({ start: Number(c.startSeconds), end: Number(c.endSeconds) }, excluded) <= MAX_MUSIC_SHARE);
+          .map(capClip)
+          .filter((c) => piecesMusicShare(clipPieces(c), music) <= MAX_MUSIC_SHARE)
+          .filter((c) => piecesMusicShare(clipPieces(c), excluded) <= MAX_MUSIC_SHARE);
         return {
           clips: kept,
           provider,
@@ -173,9 +223,20 @@ function createDesktopAiService({
     );
   }
 
-  return Object.freeze({ transcribeAudio, suggest, study });
+  /** Fase 8: a IA escolhe as animações da biblioteca da pessoa para um corte. Uso = nº de palavras. */
+  async function direct({ auth, words, brief, density, max, pieces }) {
+    if (!directPieces) throw new AiInputError('A direção de animações não está disponível neste servidor.');
+    const count = Array.isArray(words) ? words.length : 0;
+    return track(
+      auth,
+      (r) => ({ action: 'direct_pieces', provider: r ? r.provider : null, units: count, unit: 'words' }),
+      () => directPieces({ words, brief, density, max, pieces }),
+    );
+  }
+
+  return Object.freeze({ transcribeAudio, suggest, study, direct });
 }
 
 module.exports = {
-  createDesktopAiService, AiInputError, sanitizeSegments, sanitizeExisting, isMusicSegment, musicShare,
+  createDesktopAiService, AiInputError, sanitizeSegments, sanitizeExisting, sanitizeWords, isMusicSegment, musicShare, clipPieces,
 };

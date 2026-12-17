@@ -1,13 +1,15 @@
 import { create } from "zustand";
 
-export type Language = "zh-CN" | "en" | "tr";
+export type Language = "pt-BR" | "zh-CN" | "en" | "tr";
 export type LanguagePreference = "system" | Language;
 
-export const SUPPORTED_LANGUAGES: readonly Language[] = ["zh-CN", "en", "tr"];
-export const DEFAULT_LANGUAGE: Language = "en";
+export const SUPPORTED_LANGUAGES: readonly Language[] = ["pt-BR", "zh-CN", "en", "tr"];
+// RESSOA: o app é em português; inglês, chinês e turco só se a pessoa escolher.
+export const DEFAULT_LANGUAGE: Language = "pt-BR";
 
 // Match the namespaced, versioned pattern used in EditorWorkspace.tsx
-export const STORAGE_KEY = "reacut-ui-language-v1";
+// RESSOA: v2 — quem tinha "English" salvo (o padrão antigo) volta para o português.
+export const STORAGE_KEY = "ressoa-ui-language-v2";
 
 export function isLanguage(value: unknown): value is Language {
   return (
@@ -20,9 +22,10 @@ export function isLanguage(value: unknown): value is Language {
 export function detectLanguage(languages: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]): Language {
   for (const locale of languages) {
     const code = locale.toLowerCase().split(/[-_]/)[0];
+    if (code === "pt") return "pt-BR";
     if (code === "zh") return "zh-CN";
     if (code === "tr") return "tr";
-    if (code === "en") return "en";
+    // RESSOA: inglês do sistema não troca o app de idioma (o padrão é português).
   }
   return DEFAULT_LANGUAGE;
 }

@@ -12,7 +12,8 @@ const MAX_TOKENS = 4096;
 
 // Fontes embutidas no app (editor/src/ressoa/captions/textFont.ts). O app manda a lista que tem.
 const DEFAULT_FONTS = ['Archivo Black', 'Inter', 'Archivo Narrow', 'Playfair Display Italic', 'Fraunces', 'Fraunces Italic', 'Permanent Marker'];
-const ENTRANCES = ['corte', 'fade', 'desfoque', 'pop', 'sobe'];
+// "mola": passa do ponto e assenta (escala, altura e opacidade juntas).
+const ENTRANCES = ['corte', 'fade', 'desfoque', 'pop', 'sobe', 'mola'];
 const LAYOUTS = ['linha', 'empilhado', 'espalhado'];
 const CASES = ['original', 'minusculas', 'maiusculas'];
 
@@ -126,9 +127,11 @@ function buildTool(fonts) {
                 entrance: { type: 'string', enum: ENTRANCES },
                 duration: { type: 'number', description: 'segundos (0 a 0.4)' },
                 reveal: { type: 'string', enum: ['palavra', 'bloco'] },
-                exit: { type: 'string', enum: ['corte', 'fade'] },
+                exit: { type: 'string', enum: ['corte', 'fade', 'rapida'], description: 'rapida = some em metade do tempo da entrada, só com respiro' },
                 karaoke: { type: 'boolean' },
                 dimOpacity: { type: 'number' },
+                stagger: { type: 'number', description: 'segundos entre as palavras do mesmo bloco (0 a 0.2; 0 = juntas)' },
+                followVolume: { type: 'boolean', description: 'palavra dita mais alto entra com mais força' },
               },
               required: ['entrance', 'duration', 'reveal', 'exit', 'karaoke', 'dimOpacity'],
             },

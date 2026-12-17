@@ -35,7 +35,7 @@ it("recommends music in the Agent before sign-in and clicks a result into the ti
       onPreviewMedia: noop, onSpeechSetup: noop, onClose: noop,
     })));
     const byText = (pattern: RegExp) => [...parent.querySelectorAll("button")].find(button => pattern.test(button.textContent ?? ""));
-    const starter = byText(/Find background music|推荐配乐/);
+    const starter = byText(/Encontrar música de fundo|Find background music|推荐配乐/);
     expect(starter).toBeTruthy();
     await act(async () => starter!.click());
     const form = parent.querySelector(".assistant-music form");
@@ -43,7 +43,7 @@ it("recommends music in the Agent before sign-in and clicks a result into the ti
     await act(async () => form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(searchOnlineMusic).toHaveBeenCalledWith("");
     expect(parent.textContent).toContain(track.title);
-    const add = byText(/Download & add|下载并添加/);
+    const add = byText(/Baixar e adicionar|Download & add|下载并添加/);
     expect(add).toBeTruthy();
     await act(async () => add!.click());
     expect(downloadOnlineMusic).toHaveBeenCalledWith(track.id);

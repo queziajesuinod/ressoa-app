@@ -2,6 +2,7 @@ import { timelineContent } from "../../core/projectTimelines";
 import type { MediaAsset, Project, ProjectTimeline, TextStyle } from "../../core/types";
 import { FULL_VIDEO_TIMELINE_NAME } from "../cuts/buildCutsProject";
 import { applyTemplateToContent, type CaptionEdits, type Measure, type TranscriptWord } from "./engine";
+import type { FaceZone } from "./faceZone";
 import { applyTextFont } from "./textFont";
 import { BUILT_IN_TEMPLATES, normalizeTemplate, type CaptionTemplate } from "./templates";
 
@@ -26,15 +27,18 @@ export function applyStyleToProject(project: Project, input: {
   measure: Measure;
   edits?: CaptionEdits;
   scope: StyleScope;
+  /** Faixa do rosto de cada timeline (por id): a legenda sai de cima dela. */
+  faceZones?: Map<string, FaceZone>;
 }): ApplyResult {
-  const { asset, transcript, template, measure, edits, scope } = input;
+  const { asset, transcript, template, measure, edits, scope, faceZones } = input;
   const skipped: string[] = [];
   let words = 0;
   let timelines = 0;
   const activeName = project.activeTimeline?.name ?? "";
 
-  const run = (name: string, content: ReturnType<typeof timelineContent>) => {
-    const result = applyTemplateToContent(content, asset, transcript, template, measure, edits);
+  const run = (name: string, content: ReturnType<typeof timelineContent>, timelineId?: string) => {
+    const zone = timelineId ? faceZones?.get(timelineId) : undefined;
+    const result = applyTemplateToContent(content, asset, transcript, template, measure, edits, zone);
     if (!result.words) skipped.push(name);
     else {
       words += result.words;
@@ -45,7 +49,7 @@ export function applyStyleToProject(project: Project, input: {
 
   let root = timelineContent(project);
   const wantsActive = scope === "atual" || activeName !== FULL_VIDEO_TIMELINE_NAME;
-  if (wantsActive && hasVideo(project.clips, asset)) root = run(activeName, root);
+  if (wantsActive && hasVideo(project.clips, asset)) root = run(activeName, root, project.activeTimeline?.id);
   else if (scope === "cortes") skipped.push(activeName);
 
   const others = (project.otherTimelines ?? []).map((t) => {
@@ -54,7 +58,7 @@ export function applyStyleToProject(project: Project, input: {
       skipped.push(t.name);
       return t;
     }
-    return { ...t, ...run(t.name, timelineContent(t)) };
+    return { ...t, ...run(t.name, timelineContent(t), t.id) };
   });
 
   return { project: { ...project, ...root, otherTimelines: others }, timelines, words, skipped };

@@ -664,6 +664,13 @@ export function validateProject(input: unknown): Project {
         color(shadow.color, "cor da sombra");
         num(shadow.blur, "desfoque da sombra", 0, 200);
         num(shadow.offsetY, "deslocamento da sombra", -200, 200);
+        if (shadow.offsetX !== undefined) num(shadow.offsetX, "deslocamento lateral da sombra", -200, 200);
+      }
+      if (text.backgroundRadius !== undefined) num(text.backgroundRadius, "cantos da caixa", 0, 1);
+      if (text.underline !== undefined) {
+        const underline = object(text.underline, "sublinhado");
+        color(underline.color, "cor do sublinhado");
+        num(underline.thickness, "espessura do sublinhado", 0.01, 0.3);
       }
     } else {
       if (

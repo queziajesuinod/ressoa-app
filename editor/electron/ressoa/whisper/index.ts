@@ -170,11 +170,11 @@ export async function transcribeLocal(
   wavPath: string,
   signal: AbortSignal,
   onProgress: (percent: number) => void,
-): Promise<{ language: string | null; words: Word[] }> {
+): Promise<{ language: string | null; words: Word[]; measured: boolean }> {
   const cli = await findCli();
   if (!cli || !existsSync(modelPath())) throw new Error("O transcritor local ainda não foi baixado.");
   const outBase = path.join(path.dirname(wavPath), "whisper-out");
-  const args = whisperArgs({ model: modelPath(), input: wavPath, outBase, threads: whisperThreads(os.availableParallelism()) });
+  const args = whisperArgs({ model: modelPath(), input: wavPath, outBase, threads: whisperThreads(os.availableParallelism()), dtw: WHISPER_MODEL.dtw });
 
   await new Promise<void>((resolve, reject) => {
     const proc = spawn(cli, args, {

@@ -3,7 +3,7 @@ import { evaluateKeyframes } from "../../core/model";
 import type { TextStyle } from "../../core/types";
 import { canvasMeasure } from "./applyStyle";
 import { styledCaptionClips, type CaptionWord } from "./engine";
-import { applyTextFont, applyTextShadow } from "./textFont";
+import { applyTextFont, applyTextShadow, drawUnderline, fillTextBackground, shadowPadding } from "./textFont";
 import type { CaptionTemplate } from "./templates";
 
 // RESSOA (Fase 5b): prévia animada de um modelo de legenda — o MESMO motor que gera os cortes,
@@ -74,19 +74,25 @@ export function CaptionPreview({ template, width = 180, label }: Props) {
         const style = clip.text as TextStyle;
         ctx.save();
         ctx.translate(canvas.width / 2 + ev.x * k, canvas.height / 2 + ev.y * k);
+        ctx.rotate(((ev.rotation ?? 0) * Math.PI) / 180);
         ctx.scale(ev.scale * k, ev.scale * k);
         ctx.globalAlpha = Math.max(0, Math.min(1, ev.opacity));
         applyTextFont(ctx, style);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         if (style.background && style.background !== "transparent") {
-          const w = ctx.measureText(style.text).width;
-          ctx.fillStyle = style.background;
-          ctx.fillRect(-w / 2 - style.fontSize * 0.2, -style.fontSize * 0.65, w + style.fontSize * 0.4, style.fontSize * 1.3);
+          // Mesma caixa do editor: margem da fonte + contorno + sombra, cantos opcionais.
+          const pad = Math.ceil(style.fontSize * 0.25 + style.strokeWidth) + shadowPadding(style);
+          const w = ctx.measureText(style.text).width + pad * 2;
+          const h = style.fontSize * 1.3 + pad * 2;
+          ctx.save();
+          ctx.translate(-w / 2, -h / 2);
+          fillTextBackground(ctx, style, w, h);
+          ctx.restore();
         }
         // Sombra em pixels do canvas: escala junto com o desenho.
         const scaledShadow = style.shadow
-          ? { ...style, shadow: { ...style.shadow, blur: style.shadow.blur * k, offsetY: style.shadow.offsetY * k } }
+          ? { ...style, shadow: { ...style.shadow, blur: style.shadow.blur * k, offsetY: style.shadow.offsetY * k, offsetX: (style.shadow.offsetX ?? 0) * k } }
           : style;
         applyTextShadow(ctx, scaledShadow);
         if (style.strokeWidth > 0) {
@@ -98,6 +104,7 @@ export function CaptionPreview({ template, width = 180, label }: Props) {
         }
         ctx.fillStyle = style.color;
         ctx.fillText(style.text, 0, 0);
+        drawUnderline(ctx, style, style.text, 0, 0);
         ctx.restore();
       }
       if (!reduced) frame = requestAnimationFrame(paint);

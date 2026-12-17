@@ -12,7 +12,6 @@ export interface TimeRange {
 
 export const FRAME_SECONDS = 0.05; // 50 ms por quadro de volume
 const SAMPLE_RATE = 8000;
-const SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_SECONDS;
 
 export const SPEECH_RULES = Object.freeze({
   windowSeconds: 3,
@@ -86,10 +85,25 @@ export function speechRegions(labels: Label[], rules = SPEECH_RULES): TimeRange[
   return raw.filter((r) => r.end - r.start >= rules.minSpeechSeconds);
 }
 
-/** Lê o volume por quadro de 50 ms decodificando o áudio com o ffmpeg (PCM 8 kHz mono). */
-export function readFrameLevels(ffmpegPath: string, audioPath: string, signal?: AbortSignal): Promise<Float32Array> {
+/**
+ * Junta quadros finos em quadros `factor` vezes maiores (média da potência, em dB).
+ * Uma leitura de 10 ms serve às pausas (10 ms) e à separação fala/canto (50 ms).
+ */
+export function aggregateLevels(levelsDb: ArrayLike<number>, factor: number): Float32Array {
+  const out = new Float32Array(Math.floor(levelsDb.length / factor));
+  for (let i = 0; i < out.length; i += 1) {
+    let power = 0;
+    for (let k = 0; k < factor; k += 1) power += 10 ** (levelsDb[i * factor + k] / 10);
+    out[i] = 10 * Math.log10(power / factor + 1e-12);
+  }
+  return out;
+}
+
+/** Lê o volume por quadro (padrão 50 ms) decodificando o áudio com o ffmpeg (PCM 8 kHz mono). */
+export function readFrameLevels(ffmpegPath: string, audioPath: string, signal?: AbortSignal, frameSeconds = FRAME_SECONDS): Promise<Float32Array> {
+  const SAMPLES_PER_FRAME = Math.max(1, Math.round(SAMPLE_RATE * frameSeconds));
   return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath, ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", audioPath, "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-"], {
+    const proc = spawn(ffmpegPath, ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", audioPath, "-vn", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-"], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });

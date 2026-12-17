@@ -5,8 +5,17 @@
 //    quantidade: N é TETO, não meta.
 
 const { CUT_MIN_SECONDS, CUT_MAX_SECONDS } = require('./videoTypes');
+const {
+  fitPieces, piecesOverlap, ROLES, MAX_PIECES, MAX_SPAN_SECONDS, MIN_PIECE_SECONDS,
+} = require('./cutMontage');
+const { mapContext, mapBlock } = require('./contextMap');
+const { refineClips } = require('./clipRefiner');
 
 const MAX_TOKENS = 8192;
+// Escolher cortes numa transcrição de 1–2 h exige raciocínio: Claude primeiro. Medido num culto de
+// 2 h 15: Gemini (sem raciocínio) devolveu 1 corte fraco; Claude, 4 montagens boas. O Groq grátis
+// não aceita o tamanho (limite de 8.000 tokens por minuto). Trocável por CUTS_AI_PROVIDERS.
+const cutsProviders = () => (process.env.CUTS_AI_PROVIDERS || 'claude,gemini,groq').split(',').map((p) => p.trim()).filter(Boolean);
 const MAX_CANDIDATES = 30;
 const MERGE_ABOVE_SEGMENTS = 2500; // transcrições enormes: agrupa em blocos para caber no prompt
 const BLOCK_SECONDS = 8;
@@ -77,8 +86,19 @@ const TOOL = {
         items: {
           type: 'object',
           properties: {
-            start: { type: 'number', description: 'Início em segundos: começo da frase do gancho.' },
-            end: { type: 'number', description: 'Fim em segundos: fim da frase que fecha (payoff).' },
+            segments: {
+              type: 'array',
+              description: `Trechos REAIS na ordem em que vão tocar (1 trecho = corte contínuo). A soma fica entre ${CUT_MIN_SECONDS} e ${CUT_MAX_SECONDS} s.`,
+              items: {
+                type: 'object',
+                properties: {
+                  start: { type: 'number', description: 'Início em segundos: começo de uma frase.' },
+                  end: { type: 'number', description: 'Fim em segundos: fim de uma frase.' },
+                  role: { type: 'string', enum: [...ROLES] },
+                },
+                required: ['start', 'end', 'role'],
+              },
+            },
             title: { type: 'string', description: 'Título curto e específico (máx. 60 caracteres).' },
             hook_quote: { type: 'string', description: 'Frase LITERAL do gancho, copiada da transcrição.' },
             hook: { type: 'string', description: 'O que prende quem caiu aqui sem contexto.' },
@@ -93,7 +113,7 @@ const TOOL = {
             },
             hard_fails: { type: 'array', items: { type: 'string', enum: Object.keys(HARD_FAILS) } },
           },
-          required: ['start', 'end', 'title', 'hook_quote', 'hook', 'development', 'payoff', 'profile', 'scores', 'hard_fails'],
+          required: ['segments', 'title', 'hook_quote', 'hook', 'development', 'payoff', 'profile', 'scores', 'hard_fails'],
         },
       },
     },
@@ -102,9 +122,14 @@ const TOOL = {
 };
 
 /** Cortes já sugeridos antes, para a IA não repetir nem a mesma ideia com outras palavras. */
+const piecesOf = (c) => (Array.isArray(c.segments) && c.segments.length ? c.segments : [{ start: c.start, end: c.end }]);
+
 function existingBlock(existing) {
   if (!existing.length) return '';
-  const lines = existing.map((e) => `- [${e.start.toFixed(1)}–${e.end.toFixed(1)}] ${e.title || '(sem título)'}${e.hook ? ` — gancho: "${e.hook}"` : ''}`);
+  const lines = existing.map((e) => {
+    const ranges = piecesOf(e).map((p) => `${p.start.toFixed(1)}–${p.end.toFixed(1)}`).join(' + ');
+    return `- [${ranges}] ${e.title || '(sem título)'}${e.hook ? ` — gancho: "${e.hook}"` : ''}`;
+  });
   return `\n\nJÁ SUGERIDOS (a pessoa já viu e quer OUTROS): NÃO repita esses trechos, não se sobreponha a eles e NÃO traga a mesma ideia/história com outras palavras. Procure outras partes do vídeo.\n${lines.join('\n')}`;
 }
 
@@ -119,18 +144,34 @@ pelo feed, SEM contexto nenhum, e continuar assistindo até o fim.
 SOBRE O VÍDEO
 ${instructions}
 
+Você recebe a transcrição e um MAPA DO VÍDEO (1ª passada): as partes, o assunto de cada uma e os setups/payoffs.
+Use o mapa para não cortar uma história pela metade, para achar o payoff de um setup que vem minutos depois,
+e para não tirar de uma parte de aviso/louvor/abertura. Uma mesma história não vira dois momentos.
+
 PARA CADA MOMENTO, responda pelo TEXTO as três perguntas (sem as três, NÃO é candidato):
 1. GANCHO — que frase/fato específico prende sem contexto anterior? Copie a frase literal em hook_quote.
 2. DESENVOLVIMENTO — o que sustenta entre o gancho e o fechamento: mecanismo, prova, história, virada.
 3. FECHAMENTO (payoff) — o que paga a promessa do gancho. O corte termina DEPOIS dele, nunca antes.
 
+MONTAGEM — o corte NÃO precisa ser um trecho contínuo do vídeo. Monte com 1 a ${MAX_PIECES} trechos reais (segments), na ordem em que vão tocar:
+- Tire o que enrola: repetição, desvio, "bom, então…", pedido de amém/glória, recado, explicação longa demais. Pule direto para a próxima frase que avança a ideia.
+- Pode ABRIR com a frase mais forte (o highlight), mesmo que ela venha depois no vídeo, e então voltar ao contexto mínimo. Quando a narrativa chegar ao highlight, continue DEPOIS dele — nunca repita um trecho.
+- Cada trecho começa no início de uma frase e termina no fim de uma frase (mínimo ${MIN_PIECE_SECONDS} s). A transcrição pode vir sem pontuação: julgue pelo sentido onde a frase começa e acaba — nunca comece no meio de uma ideia, numa repetição ou gagueira ("e uma boa posição e uma boa posição"), nem termine com a frase pendurada ("você pode ser…").
+- Cada linha da transcrição termina onde a fala respira: emende só entre linhas, nunca use meia linha.
+- O GANCHO é uma frase completa e forte que se entende sozinha. O último trecho termina depois do fechamento (role "payoff").
+- Nada de trecho solto de enchimento no meio ("sabe, queridos", "olha só", "amém?"): cada trecho precisa trazer informação nova.
+- O PRIMEIRO trecho é sempre o gancho (role "gancho").
+- Nunca use fala dirigida à equipe técnica ou ao público do local ("põe a imagem", "solta o vídeo", "busca aí", "levanta a mão"): no feed não faz sentido.
+- Todos os trechos vêm do MESMO assunto/fala, a no máximo ${Math.round(MAX_SPAN_SECONDS / 60)} min um do outro. Não junte pergunta e resposta de contextos diferentes, não tire negação nem ressalva, não faça a pessoa parecer dizer o que não disse.
+- Se o trecho contínuo já é enxuto e prende do começo ao fim, use um trecho só. Não picote sem motivo.
+
 REGRAS
-- Duração de ${CUT_MIN_SECONDS} a ${CUT_MAX_SECONDS} segundos. Comece no início da frase do gancho e termine no fim da frase do fechamento.
+- A SOMA dos trechos fica entre ${CUT_MIN_SECONDS} e ${CUT_MAX_SECONDS} segundos.
 - A primeira frase não pode depender do que veio antes ("isso", "ele", "como eu falei"). Linhas com ⚠ começam assim.
 - Linhas com » têm sinais fortes (número, "porque", história, confissão, contradição, versículo): leia-as primeiro, mas momento bom sem palavra-chave também existe.
 - Abrir com âncora: consequência, número, pergunta respondida, afirmação forte, história já em andamento. Nada de "bom, então…", saudação ou aviso.
 - Nunca invente palavras. Nunca escolha trecho que, fora do contexto, mude o sentido (inclusive de versículos).
-- Não repita a mesma história/ideia em dois momentos. Momentos não podem se sobrepor.
+- Não repita a mesma história/ideia em dois momentos. Momentos não podem usar o mesmo trecho do vídeo.
 - Nada de música/louvor cantado ou trechos [MÚSICA].
 - Traga até ${candidates} candidatos (vou ranquear e ficar com até ${count}). NÃO force quantidade: se o vídeo tem menos momentos bons, traga menos.
 
@@ -144,8 +185,8 @@ payoff, self_contained (entende sozinho), shareability, novelty, truthfulness (f
 REPROVAÇÕES (hard_fails) — marque todas que se aplicam (lista vazia se nenhuma):
 ${fails}
 
-RESPOSTA: só um objeto JSON válido (sem markdown):
-{"moments":[{"start":number,"end":number,"title":string,"hook_quote":string,"hook":string,"development":string,"payoff":string,"profile":string,"scores":{${SCORE_KEYS.map((k) => `"${k}":number`).join(',')}},"hard_fails":[string]}]}`;
+RESPOSTA: só um objeto json válido (sem markdown):
+{"moments":[{"segments":[{"start":number,"end":number,"role":string}],"title":string,"hook_quote":string,"hook":string,"development":string,"payoff":string,"profile":string,"scores":{${SCORE_KEYS.map((k) => `"${k}":number`).join(',')}},"hard_fails":[string]}]}`;
 }
 
 function mark(text) {
@@ -219,45 +260,43 @@ function fitToSentences(range, segments) {
   return { start, end };
 }
 
-const overlaps = (a, b) => Math.max(a.start, b.start) < Math.min(a.end, b.end) - 0.5;
+const round3 = (n) => Math.round(n * 1000) / 1000;
 
 /**
  * Do retorno da IA à lista final: gate → nota → bordas nas frases → sem sobreposição → até N.
  * @returns {{ clips: object[], rejected: { title: string, reason: string }[] }}
  */
-function selectMoments(moments, segments, { count, durationSeconds, existing = [] }) {
+function selectMoments(moments, segments, { count, durationSeconds, existing = [], maxSeconds = CUT_MAX_SECONDS }) {
   const sorted = [...segments].sort((a, b) => a.start - b.start);
   const rejected = [];
   const ranked = [];
   for (const m of Array.isArray(moments) ? moments : []) {
     const title = typeof m?.title === 'string' ? m.title.trim().slice(0, 100) : '';
-    const start = Number(m?.start);
-    const end = Number(m?.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      rejected.push({ title, reason: 'tempos inválidos' });
-      continue;
-    }
     const failure = gateFailure(m);
     if (failure) {
       rejected.push({ title, reason: failure });
       continue;
     }
-    const range = fitToSentences({ start, end: Math.min(end, durationSeconds || end) }, sorted);
-    if (!range) {
-      rejected.push({ title, reason: `não cabe em ${CUT_MIN_SECONDS}–${CUT_MAX_SECONDS} s` });
+    const fitted = fitPieces(m, sorted, durationSeconds, { maxSeconds });
+    if (fitted.error) {
+      rejected.push({ title, reason: fitted.error });
       continue;
     }
-    ranked.push({ ...range, m, title, score: rankScore(m.scores || {}) });
+    const { pieces } = fitted;
+    ranked.push({
+      pieces, start: Math.min(...pieces.map((p) => p.start)), end: Math.max(...pieces.map((p) => p.end)),
+      m, title, score: rankScore(m.scores || {}),
+    });
   }
   ranked.sort((a, b) => b.score - a.score);
   const chosen = [];
   for (const c of ranked) {
     if (chosen.length >= count) break;
-    if (existing.some((o) => overlaps(o, c))) {
+    if (existing.some((o) => piecesOverlap(piecesOf(o), c.pieces))) {
       rejected.push({ title: c.title, reason: 'já sugerido antes' });
       continue;
     }
-    if (chosen.some((o) => overlaps(o, c))) {
+    if (chosen.some((o) => piecesOverlap(o.pieces, c.pieces))) {
       rejected.push({ title: c.title, reason: 'sobrepõe um corte melhor' });
       continue;
     }
@@ -266,8 +305,10 @@ function selectMoments(moments, segments, { count, durationSeconds, existing = [
   const clips = chosen
     .sort((a, b) => a.start - b.start)
     .map((c, i) => ({
-      startSeconds: Math.round(c.start * 1000) / 1000,
-      endSeconds: Math.round(c.end * 1000) / 1000,
+      startSeconds: round3(c.start),
+      endSeconds: round3(c.end),
+      // Ordem em que os trechos tocam (o corte pode pular partes do vídeo).
+      segments: c.pieces.map((p) => ({ startSeconds: round3(p.start), endSeconds: round3(p.end), role: p.role })),
       title: c.title || null,
       caption: typeof c.m.hook_quote === 'string' ? c.m.hook_quote.trim().slice(0, 300) : null,
       reason: `Gancho: ${c.m.hook} | Desenvolvimento: ${c.m.development} | Fechamento: ${c.m.payoff}`.slice(0, 1000),
@@ -276,6 +317,21 @@ function selectMoments(moments, segments, { count, durationSeconds, existing = [
       position: i,
     }));
   return { clips, rejected };
+}
+
+/** Rascunho da 2ª passada: até isto; a 3ª passada reduz para 35–60 s. */
+const DRAFT_MAX_SECONDS = 120;
+
+/** Garantia final: corte que ainda passa de 60 s é reduzido frase a frase (ou sai). */
+function enforceMax(clip, segments, durationSeconds) {
+  const pieces = (clip.segments || []).map((s) => ({ start: s.startSeconds, end: s.endSeconds, role: s.role }));
+  const total = pieces.reduce((sum, p) => sum + p.end - p.start, 0);
+  if (total <= CUT_MAX_SECONDS + 0.5) return clip;
+  const sorted = [...segments].sort((a, b) => a.start - b.start);
+  const fitted = fitPieces({ segments: pieces }, sorted, durationSeconds);
+  if (fitted.error) return null;
+  const segs = fitted.pieces.map((p) => ({ startSeconds: round3(p.start), endSeconds: round3(p.end), role: p.role }));
+  return { ...clip, segments: segs, startSeconds: Math.min(...segs.map((s) => s.startSeconds)), endSeconds: Math.max(...segs.map((s) => s.endSeconds)) };
 }
 
 /**
@@ -289,14 +345,32 @@ function createViralSelector(llm) {
     const candidates = Math.min(MAX_CANDIDATES, Math.max(count + 4, count * 2));
     const system = buildSystem({ instructions: opts.instructions || 'Conteúdo geral.', count, candidates });
     const existing = Array.isArray(opts.existing) ? opts.existing : [];
-    const user = `Título do vídeo: ${opts.title || '(sem título)'}\nDuração: ${Math.round(Number(opts.durationSeconds) || 0)} s${existingBlock(existing)}\n\nTranscrição ([início em segundos] texto):\n${buildDigest(segments)}`;
+    const providers = cutsProviders();
+    const digest = buildDigest(segments);
+    // 1ª passada: mapa do vídeo inteiro (sem escolher nada). Se falhar, segue sem mapa.
+    const map = await mapContext(llm, {
+      digest, instructions: opts.instructions, title: opts.title, durationSeconds: opts.durationSeconds, providers,
+    });
+    // 2ª passada: caçar os momentos com o mapa.
+    const user = `Título do vídeo: ${opts.title || '(sem título)'}\nDuração: ${Math.round(Number(opts.durationSeconds) || 0)} s${existingBlock(existing)}${mapBlock(map)}\n\nTranscrição ([início em segundos] texto):\n${digest}`;
     const { parsed, provider } = await llm.generateJson({
-      system, user, tool: TOOL, maxTokens: MAX_TOKENS,
+      system, user, tool: TOOL, maxTokens: MAX_TOKENS, providers,
     });
-    const { clips, rejected } = selectMoments(parsed && parsed.moments, segments, {
-      count, durationSeconds: Number(opts.durationSeconds) || 0, existing,
+    // Com palavras, o rascunho pode passar de 60 s: a 3ª passada reduz palavra a palavra.
+    const words = Array.isArray(opts.words) ? opts.words : [];
+    const durationSeconds = Number(opts.durationSeconds) || 0;
+    const { clips: chosen, rejected } = selectMoments(parsed && parsed.moments, segments, {
+      count, durationSeconds, existing, maxSeconds: words.length ? DRAFT_MAX_SECONDS : CUT_MAX_SECONDS,
     });
-    return { clips, provider, rejected };
+    // 3ª passada: entrada e saída de cada corte palavra a palavra.
+    const refined = words.length ? await refineClips(llm, chosen, words, { providers }) : chosen;
+    const clips = [];
+    for (const clip of refined) {
+      const fixed = enforceMax(clip, segments, durationSeconds);
+      if (fixed) clips.push(fixed);
+      else rejected.push({ title: clip.title, reason: `não coube em ${CUT_MAX_SECONDS} s nem depois do ajuste` });
+    }
+    return { clips, provider, rejected, map };
   };
 }
 
