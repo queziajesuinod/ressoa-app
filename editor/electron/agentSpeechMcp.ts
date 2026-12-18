@@ -66,7 +66,7 @@ export async function startSpeechMcp(transcribe: (args: Record<string, unknown>,
             const args = input.params?.arguments;
             if (!active || input.params?.name !== transcriptionTool.name || !args || typeof args !== "object" ||
                 Array.isArray(args) || Object.keys(args).some(key => key !== "source" && key !== "language")) {
-              result = failure("Select a speech source from the active ReaCut project.");
+              result = failure("Select a speech source from the active RessoaApp project.");
               break;
             }
             if (job) { result = failure("A speech task is already running."); break; }

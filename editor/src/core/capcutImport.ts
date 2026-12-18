@@ -362,7 +362,7 @@ export function importCapcutDraft(
         clip.text = { ...clip.text!, ...text };
         clip.name = text.text.slice(0, 30) || "文字";
         warn(
-          "文字保留内容及支持的基础样式；字体、花字和富文本排版使用 ReaCut 样式。",
+          "文字保留内容及支持的基础样式；字体、花字和富文本排版使用 RessoaApp 样式。",
         );
       }
       if (segment.reverse === true) warn("倒放未支持，该片段按正向播放。");

@@ -34,7 +34,7 @@ function validate(value: any, schema: any): void {
 /** Stdio only: no network listener, generic eval, arbitrary IPC, or filesystem API. */
 export function startPluginHost(window: BrowserWindow, stop: () => void, readMedia: ReturnType<typeof createPanelMediaReader>, toolsOnly = false) {
   const tools = toolsOnly ? remotePluginTools : pluginTools;
-  const resources = toolsOnly ? [] : [{ uri: PLUGIN_URI, name: 'ReaCut', mimeType: 'text/html;profile=mcp-app', _meta: uiMeta }];
+  const resources = toolsOnly ? [] : [{ uri: PLUGIN_URI, name: 'RessoaApp', mimeType: 'text/html;profile=mcp-app', _meta: uiMeta }];
   let ready = false;
   const pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   const validSender = (e: Electron.IpcMainEvent) => e.sender === window.webContents && e.senderFrame === window.webContents.mainFrame;

@@ -103,6 +103,6 @@ export function AssistantMusic({ query: initial, onClose, auto }: { query: strin
     </div>)}
     {error && <p role="alert" className="assistant-error">{error}</p>}
     {status && <p role="status" className="assistant-music-note">{status}</p>}
-    <p className="assistant-music-note">{ui("部分结果由 Openverse 提供，ReaCut 不受 Openverse 背书。使用前请核对来源授权。", "Search powered in part by Openverse. ReaCut is not endorsed by Openverse. Verify the original license before use.")}</p>
+    <p className="assistant-music-note">{ui("部分结果由 Openverse 提供，RessoaApp 不受 Openverse 背书。使用前请核对来源授权。", "Search powered in part by Openverse. RessoaApp is not endorsed by Openverse. Verify the original license before use.")}</p>
   </section>;
 }

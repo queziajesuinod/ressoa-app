@@ -414,7 +414,7 @@ function ExportDialog({
             () => setMusicCreditStatus(ui("已复制，可粘贴到发布说明。", "Copied. Paste into your video description.")),
             () => setMusicCreditStatus(ui("无法复制，请从文本框选取。", "Select and copy the text instead.")),
           )}>{ui("复制配乐署名", "Copy music credits")}</button>
-          <p role="status">{musicCreditStatus || ui("请随视频发布署名；ReaCut 不会把署名烧录进画面。", "Include credits when publishing. ReaCut does not burn them into the video.")}</p>
+          <p role="status">{musicCreditStatus || ui("请随视频发布署名；RessoaApp 不会把署名烧录进画面。", "Include credits when publishing. RessoaApp does not burn them into the video.")}</p>
         </details>}
         {progress && (
           <div
@@ -885,12 +885,6 @@ export default function App() {
       case "import":
         await importMedia();
         break;
-      case "import-capcut-file":
-        await importDraft("file");
-        break;
-      case "import-capcut-directory":
-        await importDraft("directory");
-        break;
       case "export":
         s.setPlaying(false);
         setModal("export");
@@ -1224,7 +1218,7 @@ export default function App() {
       <header className="titlebar">
         <div className="brand">
           <span className="brand-icon">
-            <img src="./icons/reacut.png" alt="" />
+            <img src="./icons/ressoa.png" alt="" />
           </span>
           <strong>Ressoa</strong>{/* RESSOA: marca */}
         </div>
@@ -1258,12 +1252,6 @@ export default function App() {
                 <hr />
                 <button onClick={() => void safe(() => handleAction("templates"))} disabled={!window.editorAPI}>{ui("工程模板…", "Project templates…")}</button>
                 <button onClick={() => { setFileMenu(false); setModal("package"); }}>{t("toolbar.collectAssets")}</button>
-                <button onClick={() => void safe(() => importDraft("file"))}>
-                  {t("toolbar.importCapcutFile")}<span>{t("toolbar.experimental")}</span>
-                </button>
-                <button onClick={() => void safe(() => importDraft("directory"))}>
-                  {t("toolbar.importCapcutFolder")}<span>{t("toolbar.experimental")}</span>
-                </button>
               </div>
             )}
           </div>
@@ -1841,7 +1829,7 @@ export default function App() {
           <div className="modal-body">
             <p>
               <strong>{capcutImport.selection.name}</strong>{" "}
-              {ui("包含多条时间线。可导入一条或合并到同一个 ReaCut 工程。", "contains multiple timelines. Import one or keep them together in one ReaCut project.")}</p>
+              {ui("包含多条时间线。可导入一条或合并到同一个 RessoaApp 工程。", "contains multiple timelines. Import one or keep them together in one RessoaApp project.")}</p>
             <label>
               {ui("时间线", "Timeline")}<select
                 aria-label={ui("剪映时间线", "CapCut timeline")}
@@ -1910,7 +1898,7 @@ export default function App() {
         <ModalShell title={ui("关于 Ressoa", "About Ressoa")} onClose={() => setModal(null)}>
           <div className="about-body">
             <div className="about-logo">
-              <img src="./icons/reacut.png" width="58" height="58" alt={ui("ReaCut 图标", "ReaCut icon")} />
+              <img src="./icons/ressoa.png" width="58" height="58" alt={ui("RessoaApp 图标", "RessoaApp icon")} />
             </div>
             <h2>Ressoa</h2>
             {/* RESSOA: atribuição do projeto de origem (licença MIT) */}

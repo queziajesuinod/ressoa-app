@@ -76,7 +76,7 @@ export async function writeTemplate(
     );
     await writeFile(
       path.join(folder, "使用说明.txt"),
-      "用 ReaCut 的“文件 → 工程模板 → 导入模板包”选择 模板.reacut-template。请保留完整文件夹和 media 子目录。\n项目.reacut 可作为普通素材包打开；它与模板定义互不自动同步。模板含媒体副本，不包含字体文件。\n",
+      "用 RessoaApp 的“文件 → 工程模板 → 导入模板包”选择 模板.reacut-template。请保留完整文件夹和 media 子目录。\n项目.reacut 可作为普通素材包打开；它与模板定义互不自动同步。模板含媒体副本，不包含字体文件。\n",
     );
     await writeFile(
       path.join(folder, "ReaCut-原创资源许可.txt"),

@@ -7,6 +7,7 @@ import { registerCaptionStudyIPC } from "./ressoa/captions/study"; // RESSOA (Fa
 import { registerOverlayIPC } from "./ressoa/overlays"; // RESSOA (Fase 7)
 import { registerPiecesIPC } from "./ressoa/pieces"; // RESSOA (Fase 8)
 import { registerFontsIPC } from "./ressoa/fonts"; // RESSOA: fontes do computador
+import { execFile } from "node:child_process"; // RESSOA: confere o ffmpeg/ffprobe escolhido
 import { CAPTION_FONTS } from "../src/ressoa/captions/textFont"; // RESSOA
 import { toPortuguese } from "../src/i18n/uiTranslation"; // RESSOA: menu nativo em português
 import { apiBaseUrl as ressoaApiBaseUrl } from "./ressoa/config"; // RESSOA
@@ -549,7 +550,7 @@ function registerIPC() {
     await writeTemplate(t,templateRoot,signal,progress);
   }));
   handle("template-import", (jobId: string) => templateTask(jobId, async (signal,progress) => {
-    const selected=await dialog.showOpenDialog(window!,{title:nativeUI("导入模板包", "Import template bundle"),properties:["openFile"],filters:[{name:nativeUI("ReaCut 模板", "ReaCut template"),extensions:["reacut-template"]}]});
+    const selected=await dialog.showOpenDialog(window!,{title:nativeUI("导入模板包", "Import template bundle"),properties:["openFile"],filters:[{name:nativeUI("RessoaApp 模板", "RessoaApp template"),extensions:["reacut-template"]}]});
     if(selected.canceled || !selected.filePaths[0]) return false;
     if(signal.aborted) throw new Error("已取消模板导入");
     const t=await readTemplate(selected.filePaths[0]);
@@ -894,9 +895,9 @@ function registerIPC() {
   });
   handle("open-project", async () => {
     const result = await openEditorFileDialog({
-      title: nativeUI("打开 ReaCut 项目", "Open ReaCut project"),
+      title: nativeUI("打开 RessoaApp 项目", "Open RessoaApp project"),
       properties: ["openFile"],
-      filters: [{ name: nativeUI("ReaCut 项目", "ReaCut project"), extensions: ["reacut", "json"] }],
+      filters: [{ name: nativeUI("RessoaApp 项目", "RessoaApp project"), extensions: ["reacut", "json"] }],
     });
     if (result.canceled) return null;
     const file = result.filePaths[0],
@@ -922,7 +923,7 @@ function registerIPC() {
       const result = await saveEditorFileDialog({
         title: nativeUI("保存项目", "Save project"),
         defaultPath: project.name + ".reacut",
-        filters: [{ name: nativeUI("ReaCut 项目", "ReaCut project"), extensions: ["reacut"] }],
+        filters: [{ name: nativeUI("RessoaApp 项目", "RessoaApp project"), extensions: ["reacut"] }],
       });
       if (result.canceled || !result.filePath) return null;
       file = result.filePath;
@@ -1126,6 +1127,8 @@ function registerIPC() {
     });
     if (result.canceled) return null;
     const file = result.filePaths[0];
+    // RESSOA: só aceita o programa de verdade (antes dava para escolher qualquer arquivo e o app parava de achar o instalado).
+    await assertMediaTool(name as "ffmpeg" | "ffprobe", file);
     process.env[name === "ffmpeg" ? "REACUT_FFMPEG" : "REACUT_FFPROBE"] = file;
     const settings = {
       ffmpeg: process.env.REACUT_FFMPEG,
@@ -1213,6 +1216,20 @@ async function serveMedia(request: Request): Promise<Response> {
     return new Response("Media missing", { status: 404 });
   }
 }
+/** RESSOA: ícone da janela (dev: public/icons; instalado: dist/icons). */
+function ressoaWindowIcon(): string | undefined {
+  const candidates = [path.join(app.getAppPath(), "dist/icons/ressoa.png"), path.join(app.getAppPath(), "public/icons/ressoa.png")];
+  return candidates.find((p) => fileExists(p));
+}
+/** RESSOA: o arquivo escolhido é o ffmpeg/ffprobe de verdade? (nome certo e responde a -version). */
+async function assertMediaTool(name: "ffmpeg" | "ffprobe", file: string): Promise<void> {
+  const base = path.basename(file).toLowerCase();
+  if (base !== name && base !== `${name}.exe`) throw new Error(`Esse arquivo não é o ${name}. Escolha o programa ${name}${process.platform === "win32" ? ".exe" : ""} (fica na pasta bin do FFmpeg).`);
+  const output = await new Promise<string>((resolve, reject) => {
+    execFile(file, ["-hide_banner", "-version"], { timeout: 10_000, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
+  }).catch(() => "");
+  if (!output.toLowerCase().startsWith(`${name} version`)) throw new Error(`O ${name} escolhido não abriu. Escolha o programa ${name} de novo.`);
+}
 function createWindow() {
   const directory = __dirname;
   window = new BrowserWindow({
@@ -1222,6 +1239,7 @@ function createWindow() {
     minWidth: 1060,
     minHeight: 680,
     title: "Ressoa", // RESSOA: nome do app
+    icon: ressoaWindowIcon(), // RESSOA: ícone do RessoaApp (no instalado o .exe já traz o mesmo)
     backgroundColor: "#141518",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 17 },
@@ -1305,14 +1323,14 @@ function updateApplicationMenu() {
     ...(process.platform === "darwin"
       ? [
           {
-            label: "ReaCut",
+            label: "RessoaApp",
             submenu: [
-              { label: nativeUI("关于 ReaCut", "About ReaCut"), role: "about" as const },
+              { label: nativeUI("关于 RessoaApp", "About RessoaApp"), role: "about" as const },
               { type: "separator" as const },
               { label: nativeUI("服务", "Services"), role: "services" as const },
               { type: "separator" as const },
-              { label: nativeUI("隐藏 ReaCut", "Hide ReaCut"), role: "hide" as const },
-              { label: nativeUI("退出 ReaCut", "Quit ReaCut"), role: "quit" as const },
+              { label: nativeUI("隐藏 RessoaApp", "Hide RessoaApp"), role: "hide" as const },
+              { label: nativeUI("退出 RessoaApp", "Quit RessoaApp"), role: "quit" as const },
             ],
           },
         ]
@@ -1347,14 +1365,7 @@ function updateApplicationMenu() {
           accelerator: "CmdOrCtrl+I",
           click: () => menuAction("import"),
         },
-        {
-          label: nativeUI("导入剪映草稿文件…", "Import CapCut draft file\u2026"),
-          click: () => menuAction("import-capcut-file"),
-        },
-        {
-          label: nativeUI("导入剪映项目文件夹…", "Import CapCut project folder\u2026"),
-          click: () => menuAction("import-capcut-directory"),
-        },
+        // RESSOA: sem o importador de rascunho/projeto do CapCut (fora do escopo do Ressoa).
         {
           label: nativeUI("导出视频", "Export video"),
           accelerator: "CmdOrCtrl+E",
@@ -1397,7 +1408,7 @@ function updateApplicationMenu() {
       submenu: [
         { label: nativeUI("设置 / Settings…", "Settings…"), accelerator: "CmdOrCtrl+,", click: () => menuAction("settings") },
         { label: nativeUI("快捷键", "Shortcuts"), click: () => menuAction("shortcuts") },
-        { label: nativeUI("关于 ReaCut", "About ReaCut"), click: () => menuAction("about") },
+        { label: nativeUI("关于 RessoaApp", "About RessoaApp"), click: () => menuAction("about") },
       ],
     },
   ];

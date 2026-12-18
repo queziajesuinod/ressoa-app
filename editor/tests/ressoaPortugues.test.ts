@@ -38,6 +38,13 @@ describe("português", () => {
     expect(Object.keys(ptBR).sort()).toEqual(Object.keys(en).sort());
   });
 
+  it("erro do ffprobe escolhido aparece em português (inclusive dentro do erro do Electron)", () => {
+    const chinese = "所选 ffprobe 不可用，请在设置中重新选择可执行文件。";
+    expect(localizeMessage(chinese, "pt-BR")).toBe("O ffprobe escolhido não está disponível. Escolha o programa ffprobe de novo em Configurações → Ferramentas de mídia.");
+    expect(localizeMessage(`Error invoking remote method 'import-media': Error: ${chinese}`, "pt-BR"))
+      .toContain("O ffprobe escolhido não está disponível.");
+  });
+
   it("mensagens de erro do editor (em chinês) aparecem em português", () => {
     const chinese = "请先选择关键帧";
     expect(localizeMessage(chinese, "en")).toBe("Select keyframes first.");

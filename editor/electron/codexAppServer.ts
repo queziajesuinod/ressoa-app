@@ -186,7 +186,7 @@ async function withCodex<T>(options: CodexOptions, signal: AbortSignal, work: (c
     });
     connection = new CodexConnection(child, cwd, signal);
     const handshake = await connection.request("initialize", {
-      clientInfo: { name: "reacut", title: "ReaCut", version }, capabilities: { experimentalApi: true },
+      clientInfo: { name: "reacut", title: "RessoaApp", version }, capabilities: { experimentalApi: true },
     });
     if (typeof handshake.userAgent !== "string") throw new Error(incompatible);
     connection.notify("initialized");
@@ -309,7 +309,7 @@ async function runTurn(connection: CodexConnection, request: AssistantRequest, e
     const status = await connection.request("mcpServerStatus/list", { threadId, serverName: speechMcpName, detail: "toolsAndAuthOnly" });
     const catalog = Array.isArray(status.data) && status.data.map(fields).find(server => server?.name === speechMcpName);
     if (!catalog || !Object.values(fields(catalog.tools) ?? {}).some(value => fields(value)?.name === transcriptionTool.name))
-      throw new Error("Codex 未发现 ReaCut 本地转录工具。");
+      throw new Error("Codex 未发现 RessoaApp 本地转录工具。");
     speech.activate();
   }
   const requestTranscription = async (source: string) => {
@@ -398,7 +398,7 @@ async function generateReply(connection: CodexConnection, threadId: string, requ
     return parseAssistantResponse(final);
   });
   const references = request.references ?? [];
-  const transcriptionNote = transcript ? `\n\n下面是 ReaCut 已通过本机 MCP 得到的转录数据。用 addCaptions 引用 transcriptionId，按用户要求只翻译 cues 中的文字。无需再次调用转录工具。\n${transcript}` : "";
+  const transcriptionNote = transcript ? `\n\n下面是 RessoaApp 已通过本机 MCP 得到的转录数据。用 addCaptions 引用 transcriptionId，按用户要求只翻译 cues 中的文字。无需再次调用转录工具。\n${transcript}` : "";
   const referenceNote = references.length ? `\n本次参考帧与素材 ID 按以下顺序一一对应：${JSON.stringify(references.map(reference => reference.assetId))}。` : "";
   const started = connection.request("turn/start", {
     threadId, environments: [], outputSchema: ASSISTANT_RESPONSE_SCHEMA,
@@ -446,7 +446,7 @@ export function startCodexAgentSession(request: AssistantRequest, onEvent: (even
               emit({ type: "speech-setup-required" });
               return { isError: true, content: [{ type: "text", text: message }] };
             }
-            return { isError: true, content: [{ type: "text", text: speechErrors.has(message) ? message : "Local speech recognition failed. Check the local speech setup and selected source in ReaCut." }] };
+            return { isError: true, content: [{ type: "text", text: speechErrors.has(message) ? message : "Local speech recognition failed. Check the local speech setup and selected source in RessoaApp." }] };
           }
         });
       }

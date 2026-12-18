@@ -11,7 +11,7 @@ const messages: Record<string, string> = {
   "正在根据转录准备字幕…": "Preparing subtitles from the transcript…",
   "本机转录没有返回结果。": "Local transcription returned no result.",
   "字幕转录已失效，请重新识别。": "The transcription is unavailable. Recognize the source again.",
-  "Codex 未发现 ReaCut 本地转录工具。": "Codex could not find the ReaCut transcription tool.",
+  "Codex 未发现 RessoaApp 本地转录工具。": "Codex could not find the RessoaApp transcription tool.",
   "抠像颜色必须为 #RRGGBB。": "The chroma key color must use #RRGGBB.",
   "原创示例不存在或素材不完整": "The built-in example does not exist or its media is incomplete.",
   "关键帧已不存在": "The keyframe no longer exists.",
@@ -290,6 +290,10 @@ const field = (value: string) => Object.hasOwn(fields, value) ? fields[value] : 
 
 type Pattern = [RegExp, (...groups: string[]) => string];
 const patterns: Pattern[] = [
+  // RESSOA: ferramentas de mídia (ffmpeg/ffprobe).
+  [/^所选 (ffmpeg|ffprobe) 不可用，请在设置中重新选择可执行文件。$/, tool => `The selected ${tool} is unavailable. Choose the ${tool} program again in Settings → Media tools.`],
+  [/^内置 (ffmpeg|ffprobe) 缺失或不可执行，请重新安装完整应用。$/, tool => `The bundled ${tool} is missing or not executable. Reinstall the full app.`],
+  [/^找不到 (ffmpeg|ffprobe)。开发环境请安装 FFmpeg，或在设置中选择可执行文件。$/, tool => `Could not find ${tool}. Install FFmpeg or choose the program in Settings → Media tools.`],
   [/^项目 (.+) 无效$/s, name => `Invalid project ${name}.`],
   [/^“(.+)”所在轨道已锁定$/s, name => `The track containing “${name}” is locked.`],
   [/^轨道“(.+)”已锁定，请先解锁$/s, name => `Track “${name}” is locked. Unlock it first.`],
@@ -337,7 +341,13 @@ const patterns: Pattern[] = [
 export function localizeMessage(message: string, language: Language = useLanguageStore.getState().language): string {
   if (language === "zh-CN") return message;
   // RESSOA: português = a mensagem em inglês passada pelo dicionário pt-BR.
-  if (language === "pt-BR") return toPortuguese(localizeMessage(message, "en"));
+  if (language === "pt-BR") {
+    // O prefixo técnico do Electron ("Error invoking remote method …") não ajuda quem usa o app: sai.
+    const wrapped = /^Error invoking remote method '[^']+': (?:Error: )?([\s\S]*)$/.exec(message);
+    if (wrapped) return localizeMessage(wrapped[1], language);
+    if (message.startsWith("Error: ")) return localizeMessage(message.slice(7), language);
+    return toPortuguese(localizeMessage(message, "en"));
+  }
   if (Object.hasOwn(messages, message)) return messages[message];
   // Electron wraps rejected IPC errors. Preserve the operation and error prefix.
   const ipc = /^(Error invoking remote method '[^']+': (?:Error: )?)([\s\S]*)$/.exec(message);
