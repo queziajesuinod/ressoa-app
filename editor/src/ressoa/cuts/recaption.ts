@@ -16,11 +16,25 @@ export interface SavedTranscript {
 const CAPTION_TRACK_NAME = "Legenda";
 const samePath = (a: string, b: string) => a.replace(/\//g, "\\").toLowerCase() === b.replace(/\//g, "\\").toLowerCase();
 
-/** Vídeo do timeline aberto que tem transcrição (o 1º clipe de vídeo da linha do tempo). */
+/** Faixas que o Recorte cria com outros vídeos/imagens (a pessoa recortada e o fundo): não são o vídeo do corte. */
+const HELPER_TRACKS = new Set(["Pessoa", "Fundo"]);
+
+/**
+ * Vídeo do timeline aberto que tem transcrição: o vídeo que mais tempo ocupa na linha do tempo. Antes era o 1º
+ * clipe: depois da Edição (trilha no 0 s, imagem de fundo, pessoa recortada) ele podia não ser o vídeo e a
+ * Legenda/Edição pediam para "abrir um corte" com o corte aberto.
+ */
 export function timelineVideoPath(project: Project): string | null {
-  const clip = [...project.clips].filter((c) => c.assetId && !c.text).sort((a, b) => a.start - b.start)[0];
-  const asset = clip && project.assets.find((a) => a.id === clip.assetId && a.kind === "video");
-  return asset ? asset.path : null;
+  const helper = new Set(project.tracks.filter((t) => HELPER_TRACKS.has(t.name)).map((t) => t.id));
+  const videos = new Map(project.assets.filter((a) => a.kind === "video").map((a) => [a.id, a]));
+  const time = new Map<string, number>();
+  for (const c of project.clips) {
+    if (!c.assetId || c.text || helper.has(c.trackId) || !videos.has(c.assetId)) continue;
+    time.set(c.assetId, (time.get(c.assetId) ?? 0) + c.duration);
+  }
+  let best: string | null = null;
+  for (const [assetId, total] of time) if (best === null || total > time.get(best)!) best = assetId;
+  return best ? videos.get(best)!.path : null;
 }
 
 export function recaptionTimeline(project: Project, transcript: SavedTranscript): Project {

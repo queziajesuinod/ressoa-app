@@ -757,3 +757,40 @@
 .tl-track-controls button:hover { background: #3b3b3b; }
 .tl-status { background: #262626; border-top-color: #383838; }
 .tl-toolbar button.is-active { color: #16c4cb; background: #181818; }
+/* RESSOA: Entrada/Saída do corte manual no "Vídeo completo" (I / O, como no Premiere). */
+.tl-inout {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: #f5b54240;
+  border-top: 3px solid #f5b542;
+  box-sizing: border-box;
+  z-index: 12;
+  pointer-events: none;
+}
+.tl-inout-handle {
+  position: absolute;
+  top: -3px;
+  bottom: 0;
+  width: 9px;
+  background: #f5b542;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.tl-inout-handle--in {
+  left: 0;
+  border-radius: 0 0 6px 0;
+}
+.tl-inout-handle--out {
+  right: 0;
+  border-radius: 0 0 0 6px;
+}
+.tl-inout-shade {
+  position: absolute;
+  background: #f5b5420f;
+  border-left: 1px dashed #f5b542a0;
+  border-right: 1px dashed #f5b542a0;
+  box-sizing: border-box;
+  z-index: 8;
+  pointer-events: none;
+}

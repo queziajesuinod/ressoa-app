@@ -3,7 +3,7 @@ import { createClip, createTrack, id, snapToFrame } from "../../core/model";
 import type { Clip, Keyframe, MediaAsset, TextStyle, TimelineContent, Track } from "../../core/types";
 import { avoidFaceTop, type FaceZone } from "./faceZone";
 import { capitalize, properNounIndexes } from "./properNouns";
-import type { CaptionTemplate } from "./templates";
+import { DEFAULT_WORD_SPACING, type CaptionTemplate } from "./templates";
 
 // RESSOA (Fase 5): motor da legenda estilizada. Cada palavra vira um texto próprio (fonte, tamanho,
 // posição e animação dela) — assim o preview e a exportação do editor desenham sem renderer novo.
@@ -282,6 +282,81 @@ function linesOf(
   return lines;
 }
 
+// Espalhado (das referências): cada palavra numa linha, alternando esquerda/direita, as colunas
+// nas bordas da tela (em volta da pessoa) e as linhas bem abertas, ocupando a altura.
+const SCATTER = { left: 0.15, right: 0.885, rowGap: 0.135, minGap: 0.06 };
+
+function scatterRows(
+  words: CaptionBlockWord[],
+  canvas: { width: number; height: number },
+  widthOf: (w: CaptionBlockWord) => number,
+): { left: CaptionBlockWord; right?: CaptionBlockWord; scale: number }[] {
+  const rows: { left: CaptionBlockWord; right?: CaptionBlockWord; scale: number }[] = [];
+  const leftX = Math.max(SAFE.side, SCATTER.left * canvas.width);
+  const rightX = Math.min(canvas.width - SAFE.side, SCATTER.right * canvas.width);
+  const room = rightX - leftX - SCATTER.minGap * canvas.width;
+  for (let i = 0; i < words.length; i += 2) {
+    const left = words[i];
+    const right = words[i + 1];
+    // Palavras compridas lado a lado: a linha diminui para as duas colunas não se encostarem.
+    const used = widthOf(left) + (right ? widthOf(right) : 0);
+    const alone = rightX - leftX;
+    const scale = Math.min(1, (right ? room : alone) / Math.max(1, used));
+    rows.push({ left, right, scale });
+  }
+  return rows;
+}
+
+// Cascata (das referências): a frase em grupos de até 3 palavras empilhadas, cada grupo de um lado
+// (esquerda, direita, esquerda…) e descendo — "você/quer/ver" no alto à esquerda, "Deus/agindo" no meio à
+// direita, "na/sua/vida?" embaixo à esquerda. Até 3 linhas por grupo; a palavra de destaque fecha o grupo dela.
+const CASCADE = { left: 0.17, right: 0.87, gap: 0.12, line: 1, maxLines: 3 };
+
+/** Grupos da cascata e, dentro de cada um, as linhas: uma palavra por linha; as de uma letra ("o", "e") vão junto da seguinte. */
+export function cascadeGroups(words: CaptionBlockWord[]): CaptionBlockWord[][][] {
+  const tiny = (w: CaptionBlockWord) => w.word.trim().replace(/[^\p{L}\p{N}]/gu, "").length <= 1;
+  const lines: CaptionBlockWord[][] = [];
+  let pending: CaptionBlockWord[] = [];
+  for (const w of words) {
+    if (tiny(w)) {
+      pending.push(w);
+      continue;
+    }
+    // Uma palavrinha vai com a seguinte ("o seu"); duas seguidas ("e o") ficam numa linha só delas.
+    if (pending.length >= 2) lines.push(pending, [w]);
+    else lines.push([...pending, w]);
+    pending = [];
+  }
+  if (pending.length) {
+    if (lines.length) lines[lines.length - 1].push(...pending);
+    else lines.push(pending);
+  }
+  const groups: CaptionBlockWord[][][] = [];
+  let group: CaptionBlockWord[][] = [];
+  for (const line of lines) {
+    group.push(line);
+    if (group.length >= CASCADE.maxLines || line.some((w) => w.role === "destaque")) {
+      groups.push(group);
+      group = [];
+    }
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+// Comparação (das referências): "1% de oração ——— 1% de sucesso" — dois rótulos na mesma altura, um em cada
+// borda, com uma linha entre eles que aparece antes do segundo.
+const COMPARE = { left: 0.07, right: 0.93, gap: 0.03, maxLabel: 0.4, line: "—" };
+
+/** As duas metades: divide onde a primeira palavra se repete ("1% … 1% …"); senão, ao meio. */
+export function comparisonHalves(words: CaptionBlockWord[]): [CaptionBlockWord[], CaptionBlockWord[]] {
+  if (words.length < 2) return [words, []];
+  const first = bare(words[0].word);
+  const again = first ? words.findIndex((w, i) => i > 0 && bare(w.word) === first) : -1;
+  const at = again > 0 ? again : Math.ceil(words.length / 2);
+  return [words.slice(0, at), words.slice(at)];
+}
+
 /** Posição de cada palavra do bloco (centro do bloco em positionY, dentro da zona segura do Reels). */
 export function layoutBlock(
   block: StyledBlock,
@@ -301,10 +376,131 @@ export function layoutBlock(
   const styles = new Map(block.words.map((w) => [w, styleFor(w.role, template, extras.accent, !!extras.punchKey && w.key === extras.punchKey)] as const));
   const text = (w: CaptionBlockWord) => applyCase(w.word.trim(), template.textCase, !!w.proper);
   const widthOf = (w: CaptionBlockWord) => measure(text(w), styles.get(w)!);
-  const space = template.sizes.body * 0.26;
+  const space = template.sizes.body * (template.wordSpacing ?? DEFAULT_WORD_SPACING);
   const maxWidth = Math.min(template.maxLineWidth * canvas.width, canvas.width - SAFE.side * 2);
+  if (template.layout === "comparacao") {
+    const [left, right] = comparisonHalves(block.words);
+    const labelW = (ws: CaptionBlockWord[]) => ws.reduce((a, w) => a + widthOf(w), 0) + space * Math.max(0, ws.length - 1);
+    const limit = COMPARE.maxLabel * canvas.width;
+    const shrink = Math.min(1, limit / Math.max(1, labelW(left)), right.length ? limit / Math.max(1, labelW(right)) : 1);
+    const y = Math.round(Math.max(SAFE.top, Math.min(canvas.height - SAFE.bottom, template.positionY * canvas.height)) - canvas.height / 2);
+    const out: PlacedWord[] = [];
+    const place = (ws: CaptionBlockWord[], x0: number) => {
+      let x = x0;
+      for (const w of ws) {
+        const base = styles.get(w)!;
+        const style = shrink < 1 ? { ...base, fontSize: Math.round(base.fontSize * shrink) } : base;
+        const wW = widthOf(w) * shrink;
+        out.push({
+          text: text(w), key: w.key, role: w.role, x: Math.round(x + wW / 2 - canvas.width / 2), y, style,
+          start: Math.max(block.start, Math.min(w.start - lead, block.end - MIN_BLOCK)), end: block.end,
+          spokenAt: Math.max(block.start, w.start),
+          energy: Number.isFinite(w.energy) ? Math.min(1, Math.max(0, w.energy as number)) : DEFAULT_ENERGY,
+        });
+        x += wW + space * shrink;
+      }
+      return x - space * shrink;
+    };
+    const leftX = Math.max(SAFE.side * 0.5, COMPARE.left * canvas.width);
+    const leftEnd = place(left, leftX);
+    if (!right.length) return out;
+    const rightW = labelW(right) * shrink;
+    const rightX = Math.min(canvas.width - SAFE.side * 0.5, COMPARE.right * canvas.width) - rightW;
+    place(right, rightX);
+    // A linha entre os dois (travessões colados), entrando um pouco antes do segundo rótulo.
+    const lineStyle = { ...styles.get(left[left.length - 1])!, letterSpacing: -0.2 };
+    if (shrink < 1) lineStyle.fontSize = Math.round(lineStyle.fontSize * shrink);
+    const from = leftEnd + COMPARE.gap * canvas.width;
+    const to = rightX - COMPARE.gap * canvas.width;
+    const dash = Math.max(1, measure(COMPARE.line, lineStyle));
+    const count = Math.floor((to - from) / dash);
+    if (count >= 2) {
+      const lineText = COMPARE.line.repeat(count);
+      const lastLeft = left[left.length - 1];
+      const start = Math.max(block.start, Math.min(right[0].start - lead - 0.25, block.end - MIN_BLOCK), Math.min(lastLeft.start, block.end - MIN_BLOCK));
+      out.push({
+        text: lineText, key: `${right[0].key}~linha`, role: "ligacao",
+        x: Math.round(from + (to - from) / 2 - canvas.width / 2), y, style: lineStyle,
+        start, end: block.end, spokenAt: start, energy: DEFAULT_ENERGY,
+      });
+    }
+    return out;
+  }
+  if (template.layout === "cascata") {
+    const groups = cascadeGroups(block.words);
+    const lineH = (l: CaptionBlockWord[]) => Math.max(...l.map((w) => styles.get(w)!.fontSize)) * CASCADE.line * (template.lineSpacing ?? 1);
+    const heights = groups.map((g) => g.reduce((h, l) => h + lineH(l), 0));
+    const pad = template.sizes.body * 0.12;
+    const bandTop = SAFE.top + pad;
+    const bandBottom = canvas.height - SAFE.bottom - pad;
+    const content = heights.reduce((a, b) => a + b, 0);
+    const gap = groups.length > 1 ? Math.max(0, Math.min(CASCADE.gap * canvas.height, (bandBottom - bandTop - content) / (groups.length - 1))) : 0;
+    const total = content + gap * (groups.length - 1);
+    let top = Math.max(bandTop, Math.min(template.positionY * canvas.height - total / 2, bandBottom - total));
+    const leftX = Math.max(SAFE.side, CASCADE.left * canvas.width);
+    const rightX = Math.min(canvas.width - SAFE.side, CASCADE.right * canvas.width);
+    const out: PlacedWord[] = [];
+    groups.forEach((g, gi) => {
+      const right = gi % 2 === 1;
+      for (const line of g) {
+        const h = lineH(line);
+        const maxSize = Math.max(...line.map((w) => styles.get(w)!.fontSize));
+        const widths = line.map(widthOf);
+        const lineW = widths.reduce((a, b) => a + b, 0) + space * (line.length - 1);
+        let x = right ? rightX - lineW : leftX;
+        const baseline = top + h / 2 + maxSize * 0.34;
+        line.forEach((w, wi) => {
+          const style = styles.get(w)!;
+          out.push({
+            text: text(w), key: w.key, role: w.role,
+            x: Math.round(x + widths[wi] / 2 - canvas.width / 2),
+            y: Math.round(baseline - style.fontSize * 0.34 - canvas.height / 2),
+            style,
+            start: Math.max(block.start, Math.min(w.start - lead, block.end - MIN_BLOCK)),
+            end: block.end,
+            spokenAt: Math.max(block.start, w.start),
+            energy: Number.isFinite(w.energy) ? Math.min(1, Math.max(0, w.energy as number)) : DEFAULT_ENERGY,
+          });
+          x += widths[wi] + space;
+        });
+        top += h;
+      }
+      top += gap;
+    });
+    return out;
+  }
+  if (template.layout === "espalhado") {
+    const rows = scatterRows(block.words, canvas, widthOf);
+    const pad = template.sizes.body * 0.12;
+    const bandTop = SAFE.top + pad + template.sizes.body / 2;
+    const bandBottom = canvas.height - SAFE.bottom - pad - template.sizes.body / 2;
+    const gap = rows.length > 1 ? Math.min(SCATTER.rowGap * canvas.height * (template.lineSpacing ?? 1), (bandBottom - bandTop) / (rows.length - 1)) : 0;
+    const span = gap * (rows.length - 1);
+    const first = Math.max(bandTop, Math.min(template.positionY * canvas.height - span / 2, bandBottom - span));
+    const leftX = Math.max(SAFE.side, SCATTER.left * canvas.width);
+    const rightX = Math.min(canvas.width - SAFE.side, SCATTER.right * canvas.width);
+    const out: PlacedWord[] = [];
+    rows.forEach((row, ri) => {
+      const cy = first + gap * ri;
+      for (const [w, side] of [[row.left, "left"], ...(row.right ? [[row.right, "right"]] : [])] as [CaptionBlockWord, "left" | "right"][]) {
+        const base = styles.get(w)!;
+        const style = row.scale < 1 ? { ...base, fontSize: Math.round(base.fontSize * row.scale) } : base;
+        const width = widthOf(w) * row.scale;
+        const cx = side === "left" ? leftX + width / 2 : rightX - width / 2;
+        out.push({
+          text: text(w), key: w.key, role: w.role,
+          x: Math.round(cx - canvas.width / 2), y: Math.round(cy - canvas.height / 2), style,
+          start: Math.max(block.start, Math.min(w.start - lead, block.end - MIN_BLOCK)),
+          end: block.end,
+          spokenAt: Math.max(block.start, w.start),
+          energy: Number.isFinite(w.energy) ? Math.min(1, Math.max(0, w.energy as number)) : DEFAULT_ENERGY,
+        });
+      }
+    });
+    return out;
+  }
   const lines = linesOf(block, template, maxWidth, widthOf, space);
-  const tight = (template.layout === "empilhado" ? 0.92 : template.layout === "espalhado" ? 1.25 : 1.12) * (template.lineSpacing ?? 1);
+  const tight = (template.layout === "empilhado" ? 0.92 : 1.12) * (template.lineSpacing ?? 1);
   const heights = lines.map((l) => Math.max(...l.map((w) => styles.get(w)!.fontSize)) * tight);
   const total = heights.reduce((a, b) => a + b, 0);
   // Folga para a sombra/descendentes não encostarem na borda da zona segura.
@@ -318,11 +514,9 @@ export function layoutBlock(
     const maxSize = Math.max(...line.map((w) => styles.get(w)!.fontSize));
     const widths = line.map(widthOf);
     const lineW = widths.reduce((a, b) => a + b, 0) + space * (line.length - 1);
-    // Espalhado: linhas alternam entre a coluna da esquerda e a da direita.
-    const column = template.layout === "espalhado" ? (li % 2 === 0 ? -1 : 1) * canvas.width * 0.2 : 0;
-    let x = canvas.width / 2 + column - lineW / 2;
+    let x = canvas.width / 2 - lineW / 2;
     // Alinhamento (Fase 7): a coluna tem a largura máxima da linha, centrada no quadro.
-    if (template.layout !== "espalhado" && template.align && template.align !== "centro") {
+    if (template.align && template.align !== "centro") {
       const left = Math.max(SAFE.side, (canvas.width - maxWidth) / 2);
       x = template.align === "esquerda" ? left : canvas.width - left - lineW;
     }
@@ -643,6 +837,33 @@ export function timelineWords(
  * Aplica o modelo a UM timeline: troca a faixa "Legenda" pelos textos estilizados.
  * Destaques = automáticos + ligados à mão (emphasisOn) − desligados à mão (emphasisOff).
  */
+/** Legenda especial só em alguns trechos (tempo do timeline); o resto fica com o modelo de sempre. */
+export interface CaptionSpecial {
+  template: CaptionTemplate;
+  ranges: { start: number; end: number }[];
+}
+
+/** Antecedência com que a palavra do outro estilo entra: o texto daqui sai antes dela. */
+const HANDOFF_SECONDS = 0.1;
+
+/** Corta os clipes de um estilo onde começa a próxima palavra do outro (nada de dois blocos juntos). */
+function handOff(clips: Clip[], foreign: CaptionWord[], fps: number): Clip[] {
+  const starts = foreign.map((w) => w.start).sort((a, b) => a - b);
+  const out: Clip[] = [];
+  for (const clip of clips) {
+    const next = starts.find((t) => t > clip.start + 1e-3);
+    const end = clip.start + clip.duration;
+    if (next === undefined || end <= next - HANDOFF_SECONDS) {
+      out.push(clip);
+      continue;
+    }
+    const duration = snapToFrame(next - HANDOFF_SECONDS - clip.start, fps);
+    if (duration < 1 / fps) continue;
+    out.push({ ...clip, duration, keyframes: clip.keyframes.filter((k) => k.time <= duration) });
+  }
+  return out;
+}
+
 export function applyTemplateToContent(
   content: TimelineContent,
   asset: Pick<MediaAsset, "id">,
@@ -651,6 +872,7 @@ export function applyTemplateToContent(
   measure: Measure,
   edits: CaptionEdits = {},
   faceZone?: FaceZone,
+  special?: CaptionSpecial,
 ): { content: TimelineContent; words: number } {
   const proper = properNounKeys(transcript, edits.corrections);
   const words = timelineWords(content, asset, transcript, edits.corrections).map((w) => (proper.has(w.key) ? { ...w, proper: true } : w));
@@ -658,10 +880,20 @@ export function applyTemplateToContent(
   if (words.length > MAX_STYLED_WORDS) {
     throw new Error(`Este timeline tem ${words.length} palavras: a legenda estilizada é para os cortes (até ${MAX_STYLED_WORDS}).`);
   }
-  const emphasis = finalEmphasis(words, template, edits);
   const existing = content.tracks.find((t) => t.kind === "text" && t.name === CAPTION_TRACK_NAME);
   const track: Track = existing ?? createTrack("text", CAPTION_TRACK_NAME);
-  const clips = styledCaptionClips(track.id, words, template, emphasis, measure, content, faceZone);
+  let clips: Clip[];
+  if (special?.ranges.length) {
+    const inside = (w: CaptionWord) => special.ranges.some((r) => w.start >= r.start - 0.05 && w.start < r.end - 0.01);
+    const chosen = words.filter(inside);
+    const rest = words.filter((w) => !inside(w));
+    clips = [
+      ...handOff(styledCaptionClips(track.id, rest, template, finalEmphasis(rest, template, edits), measure, content, faceZone), chosen, content.fps),
+      ...handOff(styledCaptionClips(track.id, chosen, special.template, finalEmphasis(chosen, special.template, edits), measure, content, faceZone), rest, content.fps),
+    ];
+  } else {
+    clips = styledCaptionClips(track.id, words, template, finalEmphasis(words, template, edits), measure, content, faceZone);
+  }
   return {
     words: words.length,
     content: {

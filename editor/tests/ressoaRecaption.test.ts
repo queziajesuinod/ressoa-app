@@ -20,6 +20,30 @@ describe("recaptionTimeline", () => {
     expect(timelineVideoPath(project())).toBe(asset.path);
   });
 
+  it("still finds the cut's video after the edit adds music at 0 s, a background image and the person layer", () => {
+    const base = project();
+    const music: MediaAsset = { id: "mu", name: "trilha.mp3", path: "C:\\m\\trilha.mp3", url: "reacut-media://mu", kind: "audio", duration: 300, width: 0, height: 0, fps: 0, hasAudio: true };
+    const image: MediaAsset = { id: "im", name: "fundo.png", path: "C:\\m\\fundo.png", url: "reacut-media://im", kind: "image", duration: 5, width: 1080, height: 1920, fps: 30, hasAudio: false };
+    const person: MediaAsset = { id: "pe", name: "p.alpha.webm", path: "C:\\m\\p.alpha.webm", url: "reacut-media://pe", kind: "video", duration: 40, width: 720, height: 720, fps: 30, hasAudio: false };
+    const video = base.clips.find((c) => c.assetId === asset.id)!;
+    const tracks = [
+      { id: "tp", kind: "video" as const, name: "Pessoa", muted: true, hidden: false, locked: false },
+      ...base.tracks,
+      { id: "ta", kind: "audio" as const, name: "Trilha", muted: false, hidden: false, locked: false },
+      { id: "tf", kind: "video" as const, name: "Fundo", muted: true, hidden: false, locked: false },
+    ];
+    const clip = (id: string, trackId: string, assetId: string, duration: number) => ({ ...video, id, trackId, assetId, start: 0, duration });
+    const edited = {
+      ...base,
+      assets: [...base.assets, music, image, person],
+      tracks,
+      // trilha, fundo e pessoa começam no 0 s, antes do vídeo na lista
+      clips: [clip("m", "ta", "mu", video.duration), clip("i", "tf", "im", video.duration), clip("p", "tp", "pe", video.duration), ...base.clips],
+    };
+    expect(timelineVideoPath(edited)).toBe(asset.path);
+    expect(timelineVideoPath({ ...base, clips: base.clips.filter((c) => c.text) })).toBeNull();
+  });
+
   it("captions the part that was added when the cut is extended by hand", () => {
     const p = project();
     const video = p.clips.find((c) => c.assetId)!;

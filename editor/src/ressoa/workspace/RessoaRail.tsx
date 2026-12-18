@@ -12,9 +12,15 @@ const STEPS: { id: RessoaStep; label: string; Icon: typeof Video }[] = [
   { id: "publicar", label: "Publicar", Icon: Upload },
 ];
 
-type Props = { step: RessoaStep; onStep: (step: RessoaStep) => void; pending?: number };
+type Props = {
+  step: RessoaStep;
+  onStep: (step: RessoaStep) => void;
+  pending?: number;
+  /** Algo da etapa Vídeo rodando (abrir, baixar, cortes, transcrição): mostra mesmo com a tela fechada. */
+  working?: boolean;
+};
 
-export function RessoaRail({ step, onStep, pending = 0 }: Props) {
+export function RessoaRail({ step, onStep, pending = 0, working = false }: Props) {
   return (
     <nav className="ressoa-rail" aria-label="Etapas do Ressoa">
       {STEPS.map(({ id, label, Icon }, i) => (
@@ -27,6 +33,7 @@ export function RessoaRail({ step, onStep, pending = 0 }: Props) {
         >
           <Icon size={19} aria-hidden="true" />
           <span>{i + 1} {label}</span>
+          {id === "video" && working && <em className="ressoa-rail__working" role="status" aria-label="Trabalhando — abra para ver o andamento" title="Trabalhando — clique para ver o andamento" />}
           {id === "cortes" && pending > 0 && <em className="ressoa-rail__badge" aria-label={`${pending} cortes para revisar`}>{pending}</em>}
         </button>
       ))}

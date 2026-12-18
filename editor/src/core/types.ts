@@ -97,6 +97,17 @@ export interface ShapeMask {
   feather: number;
   invert: boolean;
 }
+/** RESSOA: recorte — janela fixa na tela (fração do quadro) com cantos arredondados; o vídeo anda por trás dela. */
+export interface ClipFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Raio dos cantos, em fração da largura do quadro. */
+  radius: number;
+  /** Sombra suave embaixo da caixa (0 = sem, 1 = forte). */
+  shadow: number;
+}
 export interface Clip {
   id: string;
   /** Persistent editing association; rendering still uses each clip’s own timing. */
@@ -127,6 +138,8 @@ export interface Clip {
   crop?: CropRect;
   chromaKey?: ChromaKey;
   mask?: ShapeMask;
+  /** RESSOA: recorte (vídeo dentro de uma caixa sobre o fundo). */
+  frame?: ClipFrame;
 }
 export interface Track {
   id: string;

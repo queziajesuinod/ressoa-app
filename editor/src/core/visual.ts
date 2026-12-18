@@ -1,4 +1,4 @@
-import type { ChromaKey, CropRect, MediaAsset, ShapeMask } from "./types";
+import type { ChromaKey, ClipFrame, CropRect, MediaAsset, ShapeMask } from "./types";
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 const byte = (value: number) => Math.round(Math.max(0, Math.min(255, value)));
@@ -143,4 +143,35 @@ export function visualEffectFilters(
   return alpha === "alpha(X,Y)"
     ? []
     : [`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='${alpha}'`];
+}
+
+// RESSOA: recorte — a mesma geometria e a mesma sombra na prévia (tela) e na exportação (@napi-rs/canvas).
+export interface FramePixels { x: number; y: number; w: number; h: number; r: number }
+/** Retângulo do recorte em unidades do quadro; o raio nunca passa da metade do lado menor. */
+export function framePixels(frame: ClipFrame, width: number, height: number): FramePixels {
+  const x = frame.x * width, y = frame.y * height, w = frame.width * width, h = frame.height * height;
+  return { x, y, w, h, r: Math.max(0, Math.min(frame.radius * width, w / 2, h / 2)) };
+}
+const FRAME_SHADOW_BLUR = 0.026;
+const FRAME_SHADOW_OFFSET = 0.013;
+const FRAME_SHADOW_ALPHA = 0.45;
+const FAR = 100_000;
+type ShadowContext = Pick<CanvasRenderingContext2D, "save" | "restore" | "beginPath" | "roundRect" | "fill">
+  & { fillStyle: string | CanvasGradient | CanvasPattern; shadowColor: string; shadowBlur: number; shadowOffsetX: number; shadowOffsetY: number };
+/**
+ * Só a sombra da caixa (sem a caixa): desenha a forma bem longe e traz a sombra de volta pelo deslocamento.
+ * `unit` = pixels do aparelho por unidade do quadro (a sombra não acompanha a escala do contexto).
+ */
+export function drawFrameShadow(ctx: ShadowContext, px: FramePixels, strength: number, canvasWidth: number, unit = 1): void {
+  if (!(strength > 0)) return;
+  ctx.save();
+  ctx.shadowColor = `rgba(0,0,0,${Math.min(1, FRAME_SHADOW_ALPHA * strength)})`;
+  ctx.shadowBlur = FRAME_SHADOW_BLUR * canvasWidth * unit;
+  ctx.shadowOffsetX = FAR * unit;
+  ctx.shadowOffsetY = FRAME_SHADOW_OFFSET * canvasWidth * unit;
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.roundRect(px.x - FAR, px.y, px.w, px.h, px.r);
+  ctx.fill();
+  ctx.restore();
 }

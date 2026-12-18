@@ -106,7 +106,9 @@ export function preloadCaptionFonts(): Promise<unknown> {
 export function applyTextFont(ctx: Ctx, style: TextStyle): void {
   ctx.font = canvasFont(style);
   ctx.letterSpacing = `${letterSpacingPx(style)}px`;
-  if ("fontVariationSettings" in ctx) ctx.fontVariationSettings = `"wght" ${textWeight(style)}`;
+  // Tamanho óptico ("opsz") = tamanho da letra, como o navegador faz sozinho. Sem isso a exportação desenhava
+  // Fraunces/Inter no corte de texto pequeno (bem mais largo) e as palavras da legenda se encostavam.
+  if ("fontVariationSettings" in ctx) ctx.fontVariationSettings = `"wght" ${textWeight(style)}, "opsz" ${Math.max(6, Math.min(200, Math.round(style.fontSize)))}`;
 }
 
 type UnderlineCtx = Ctx & {

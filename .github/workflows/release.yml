@@ -1,0 +1,114 @@
+# Gera os instaladores do Ressoa (app em editor/) para Windows e Mac.
+# Roda ao criar uma tag v* (ex.: git tag v1.0.0 && git push origin v1.0.0) ou à mão em Actions › Release › Run workflow.
+# Com tag, anexa os instaladores a uma Release do GitHub (rascunho); à mão, deixa-os só como artefatos da execução.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # FFmpeg do Windows: build "full" 9.1 de gyan.dev (GPL-3.0), fixada por hash do zip e dos dois executáveis.
+  FFMPEG_WIN_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip
+  FFMPEG_WIN_ZIP_SHA256: f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48
+  FFMPEG_WIN_EXE_SHA256: 3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf
+  FFPROBE_WIN_EXE_SHA256: ff181a5b52664aae7a9f673c3a718440706b33511e8a3e38064ff4f21f1a7bed
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: editor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editor/package-lock.json
+      - run: npm ci
+      - name: Conferir tipos e testes da IA
+        run: |
+          npm run typecheck
+          npm run test:ai
+      - name: FFmpeg para o instalador (baixado e conferido por SHA-256)
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          $zip = Join-Path $work "ffmpeg.zip"
+          Invoke-WebRequest -Uri $env:FFMPEG_WIN_URL -OutFile $zip
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:FFMPEG_WIN_ZIP_SHA256) { throw "SHA-256 do zip do FFmpeg não confere: $got" }
+          Expand-Archive $zip -DestinationPath $work
+          $build = Get-ChildItem $work -Directory | Where-Object Name -like "ffmpeg-9.1-full_build*" | Select-Object -First 1
+          $out = "media-tools/win32-x64"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "$($build.FullName)/bin/ffmpeg.exe", "$($build.FullName)/bin/ffprobe.exe" $out
+          Copy-Item "$($build.FullName)/LICENSE" "$out/FFMPEG-LICENSE.txt"
+          Copy-Item "$($build.FullName)/README.txt" "$out/FFMPEG-BUILD-README.txt"
+          Copy-Item "scripts/windows-ffmpeg-prebuilt.txt" "$out/PREBUILT-SOURCE.txt"
+          $ff = (Get-FileHash "$out/ffmpeg.exe" -Algorithm SHA256).Hash.ToLower()
+          $fp = (Get-FileHash "$out/ffprobe.exe" -Algorithm SHA256).Hash.ToLower()
+          if ($ff -ne $env:FFMPEG_WIN_EXE_SHA256 -or $fp -ne $env:FFPROBE_WIN_EXE_SHA256) { throw "Hash dos executáveis do FFmpeg não confere." }
+          "$ff *ffmpeg.exe`n$fp *ffprobe.exe" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ressoa-windows
+          path: editor/release/*-Setup.exe
+          if-no-files-found: error
+
+  mac:
+    # Apple Silicon (M1 ou mais novo). O FFmpeg do Mac é compilado do código-fonte fixado
+    # (scripts/build-media-tools.mjs, chamado pelo próprio empacotador) — demora na primeira vez.
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: editor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editor/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: editor/.media-build/downloads
+          key: media-sources-${{ hashFiles('editor/scripts/build-media-tools.mjs') }}
+      - run: npm ci
+      - run: npm run dist:mac:installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ressoa-mac
+          path: |
+            editor/release/*.dmg
+            editor/release/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Anexar instaladores e manual à Release (rascunho)
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: |
+            dist/*
+            docs/MANUAL.md
+            docs/Manual-Ressoa.html

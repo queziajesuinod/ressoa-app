@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ressoa — Manual de instalação e uso</title>
+<style>
+:root { --ink:#1b1a17; --muted:#5d5a52; --line:#e4ddd0; --paper:#fbf8f2; --accent:#0e8f95; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif; }
+main { max-width: 820px; margin: 0 auto; padding: 48px 28px 80px; }
+h1 { font-size: 2.1rem; line-height:1.15; margin:0 0 .4em; letter-spacing:-.01em; }
+h2 { font-size:1.35rem; margin:2.2em 0 .6em; padding-top:.2em; border-top:2px solid var(--ink); }
+h3 { font-size:1.05rem; margin:1.6em 0 .4em; color:var(--accent); }
+hr { display:none; }
+p, li { color: var(--ink); }
+blockquote { margin:1em 0; padding:.6em 1em; background:#eef7f6; border-left:4px solid var(--accent); color:var(--muted); }
+blockquote p { margin:0; }
+code { font-family: Consolas, "SF Mono", monospace; font-size:.9em; background:#f0ebe0; padding:.08em .35em; border-radius:4px; }
+table { width:100%; border-collapse:collapse; margin:1em 0; font-size:.95rem; }
+th, td { text-align:left; vertical-align:top; padding:.55em .7em; border-bottom:1px solid var(--line); }
+th { background:#f0ebe0; }
+a { color: var(--accent); }
+@media print { body { background:#fff; } main { padding: 0; } h2 { break-after: avoid; } table, blockquote { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Ressoa — Manual de instalação e uso</h1>
+<p>O Ressoa transforma uma pregação (ou qualquer vídeo falado) em <strong>cortes verticais 9:16 legendados</strong>, prontos para
+Reels, Shorts e TikTok. Tudo roda <strong>no seu computador</strong>; a internet só é usada para baixar vídeo do YouTube e
+para a IA (com as <strong>suas</strong> chaves).</p>
+<hr />
+<h2>1. Instalar</h2>
+<h3>Windows (10 ou 11, 64 bits)</h3>
+<ol>
+<li>Abra o arquivo <strong><code>Ressoa-1.0.0-x64-Setup.exe</code></strong>.</li>
+<li>O Windows deve mostrar <strong>&quot;O Windows protegeu o computador&quot;</strong> (SmartScreen). Isso acontece porque o instalador
+ainda não tem assinatura digital paga — não é vírus.
+Clique em <strong>Mais informações</strong> → <strong>Executar assim mesmo</strong>.</li>
+<li>Siga o instalador. No fim, o Ressoa aparece no menu Iniciar.</li>
+</ol>
+<blockquote>
+<p>O FFmpeg (o &quot;motor&quot; que lê e exporta vídeo) já vem dentro do instalador. Não precisa instalar mais nada.</p>
+</blockquote>
+<h3>Mac (Apple Silicon: M1, M2, M3, M4…)</h3>
+<ol>
+<li>Abra o arquivo <strong><code>Ressoa-1.0.0-arm64.dmg</code></strong> e arraste o <strong>Ressoa</strong> para a pasta <strong>Aplicativos</strong>.</li>
+<li>Na primeira vez, o macOS avisa que o app é de um <strong>desenvolvedor não identificado</strong> (ainda não tem assinatura da
+Apple). Para abrir:
+<ul>
+<li>Em <strong>Aplicativos</strong>, clique com o <strong>botão direito</strong> (ou Control + clique) no Ressoa → <strong>Abrir</strong> → <strong>Abrir</strong>.</li>
+<li>Se não aparecer o botão &quot;Abrir&quot;: <strong>Ajustes do Sistema → Privacidade e Segurança</strong>, role até o aviso do Ressoa
+e clique em <strong>Abrir Mesmo Assim</strong>.</li>
+</ul>
+</li>
+<li>Das próximas vezes, abre normalmente.</li>
+</ol>
+<blockquote>
+<p>Macs com processador Intel não estão cobertos por este instalador.</p>
+</blockquote>
+<hr />
+<h2>2. Primeiro uso: colocar as chaves de IA</h2>
+<p>O app não pede login nem token. Para a IA funcionar (escolher cortes, estudar edições, transcrição rápida), ele usa
+<strong>chaves suas</strong> dos serviços de IA. Elas ficam guardadas <strong>só neste computador, criptografadas</strong>, e vão direto para
+cada serviço.</p>
+<ol>
+<li>No topo do app, clique em <strong>Configurações</strong>.</li>
+<li>Na seção <strong>Chaves de IA</strong>, cole a chave e clique em <strong>Guardar chaves</strong>. Ao lado de cada uma aparece
+&quot;guardada ••••1234&quot; (só o final, por segurança). <strong>Apagar</strong> remove a chave do computador.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Chave</th>
+<th>Para que serve</th>
+<th>Onde pegar</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Gemini (Google)</strong> — a mais importante</td>
+<td>Assiste os vídeos no <em>Estudar edição</em> e escolhe cortes</td>
+<td><a target="_blank" rel="noopener noreferrer" href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a> → <em>Create API key</em></td>
+</tr>
+<tr>
+<td><strong>Groq</strong></td>
+<td>Transcrição <strong>na nuvem</strong> (rápida) e 1ª tentativa na escolha de cortes</td>
+<td><a target="_blank" rel="noopener noreferrer" href="https://console.groq.com/keys">console.groq.com/keys</a> → <em>Create API Key</em></td>
+</tr>
+<tr>
+<td><strong>Claude (Anthropic)</strong> — opcional</td>
+<td>Reserva quando as outras falham ou demoram</td>
+<td><a target="_blank" rel="noopener noreferrer" href="https://console.anthropic.com/settings/keys">console.anthropic.com/settings/keys</a> → <em>Create Key</em></td>
+</tr>
+</tbody>
+</table>
+<p>Basta <strong>uma</strong> chave para começar (de preferência a do Gemini). Com as três, o app tem reserva.
+O uso consome a cota/créditos <strong>da sua conta</strong> em cada serviço.</p>
+<hr />
+<h2>3. O caminho de um vídeo: 1 Vídeo → 2 Cortes → 3 Legenda → 4 Edição → 5 Publicar</h2>
+<h3>1 · Vídeo</h3>
+<ul>
+<li><strong>Do YouTube:</strong> cole o link. <strong>Do computador:</strong> escolha o arquivo.</li>
+<li>Escolha o que fazer:
+<ul>
+<li><strong>Gerar cortes</strong> — a IA escolhe os melhores trechos (35 s a 1 min, sem trechos de música). Cria um projeto com
+um timeline por corte e mais um com o <strong>vídeo completo já legendado</strong>, para cortes manuais.</li>
+<li><strong>Transcrever este vídeo</strong> — para um vídeo que <strong>já está cortado</strong>: transcreve tudo e monta o projeto 9:16 com
+legenda simples.</li>
+</ul>
+</li>
+<li><strong>Onde transcrever:</strong>
+<ul>
+<li><strong>No computador</strong> — grátis e sem enviar o áudio. Na primeira vez o app baixa o transcritor; é mais lento.</li>
+<li><strong>Na nuvem</strong> — rápido; usa a sua chave do <strong>Groq</strong>.</li>
+</ul>
+</li>
+</ul>
+<h3>2 · Cortes</h3>
+<ul>
+<li>Cada corte é um timeline. Assista, ajuste o começo e o fim, apague o que não quiser.</li>
+<li><strong>Aumentou um corte?</strong> A fala do trecho novo ainda não tem legenda: use <strong>Retranscrever</strong> (na Legenda) para
+transcrever de novo e <strong>Relegendar</strong> para refazer a legenda com o estilo escolhido.</li>
+</ul>
+<h3>3 · Legenda</h3>
+<ul>
+<li>Escolha o estilo (modelos prontos ou os seus). Ajuste fonte, cor, posição e destaques.</li>
+<li>Dá para legendar <strong>todos os cortes</strong>, só o timeline atual, ou <strong>trechos que a IA escolhe</strong>.</li>
+<li><strong>Estudar legenda:</strong> coloque vídeos de referência; a IA cria um modelo de legenda parecido.</li>
+</ul>
+<h3>4 · Edição</h3>
+<p>Abas da edição (algumas só aparecem quando fazem sentido):</p>
+<ul>
+<li><strong>Estudar edição</strong> — coloque vídeos com a edição que você quer repetir. A IA estuda o vídeo <strong>inteiro</strong> e cria um
+<strong>modelo de edição</strong> (ritmo, zooms, transições, legendas, peças). Tipos novos de legenda viram modelos separados.</li>
+<li><strong>Recorte</strong> — enquadramento 9:16 da pessoa que fala.</li>
+<li><strong>Animações</strong>, <strong>Vídeo</strong>, <strong>Transições</strong>, <strong>Sons</strong>, <strong>Trilha</strong> — efeitos por categoria.</li>
+<li><strong>Tudo de uma vez</strong> — aplica um estilo completo (legenda + edição) em um clique.</li>
+<li><strong>Limpeza</strong> — tira pausas longas e vícios de fala.</li>
+</ul>
+<h3>5 · Publicar</h3>
+<ul>
+<li>Escolha os cortes e exporte (MP4 9:16) para a pasta que quiser.</li>
+</ul>
+<hr />
+<h2>4. Salvamento e arquivos</h2>
+<ul>
+<li><strong>Salvar projeto:</strong> botão de disquete no topo (arquivo <code>.reacut</code>).</li>
+<li><strong>Salvamento automático:</strong> o app guarda sozinho o trabalho em andamento. Se ele fechar sem salvar, ao abrir de
+novo aparece <strong>Recuperar edição anterior</strong>.
+<ul>
+<li>Windows: <code>%APPDATA%\ressoa-editor\autosave.reacut</code></li>
+<li>Mac: <code>~/Library/Application Support/ressoa-editor/autosave.reacut</code></li>
+</ul>
+</li>
+<li><strong>Chaves de IA:</strong> <code>ai-keys.dat</code>, na mesma pasta (criptografado pelo sistema; não funciona copiado para outro
+computador).</li>
+<li><strong>Desinstalar (Windows):</strong> Configurações do Windows → Aplicativos → Ressoa → Desinstalar. A pasta acima fica, com o
+salvamento automático e as chaves; apague-a se quiser limpar tudo.</li>
+</ul>
+<hr />
+<h2>5. Problemas comuns</h2>
+<table>
+<thead>
+<tr>
+<th>O que aparece</th>
+<th>O que fazer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>&quot;Coloque uma chave de IA em Configurações › Chaves de IA&quot;</td>
+<td>Falta chave. Veja o passo 2.</td>
+</tr>
+<tr>
+<td>&quot;Para transcrever na nuvem, coloque a chave do Groq…&quot;</td>
+<td>Coloque a chave do Groq ou escolha <strong>No computador</strong>.</td>
+</tr>
+<tr>
+<td>A IA dá erro de cota ou de limite</td>
+<td>A conta daquela chave ficou sem cota. Espere, use outra chave ou ponha a do Claude como reserva.</td>
+</tr>
+<tr>
+<td>&quot;A IA demorou demais para responder&quot;</td>
+<td>Internet lenta ou serviço ocupado. Tente de novo.</td>
+</tr>
+<tr>
+<td>Windows: &quot;O Windows protegeu o computador&quot;</td>
+<td>Normal na instalação: <strong>Mais informações → Executar assim mesmo</strong>.</td>
+</tr>
+<tr>
+<td>Mac: &quot;não pode ser aberto, desenvolvedor não identificado&quot;</td>
+<td>Botão direito → <strong>Abrir</strong> (passo 1).</td>
+</tr>
+<tr>
+<td>Vídeo não abre ou a exportação falha</td>
+<td>Feche e abra o app. Em <strong>Configurações</strong> aparece se o FFmpeg está funcionando.</td>
+</tr>
+<tr>
+<td>O app fechou no meio do trabalho</td>
+<td>Abra de novo e clique em <strong>Recuperar edição anterior</strong>.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>6. Sobre</h2>
+<ul>
+<li>Versão 1.0.0 — uso local, sem conta. A assinatura com token de acesso virá depois.</li>
+<li>Baseado no <strong>ReaCut</strong> (licença MIT). O FFmpeg incluído é distribuído sob GPL; detalhes em
+<code>THIRD_PARTY_NOTICES.md</code> e na pasta <code>resources/media-tools</code> do app instalado.</li>
+</ul>
+
+<p style="margin-top:3em;color:var(--muted);font-size:.85rem">Para guardar em PDF: Ctrl+P (Windows) ou ⌘P (Mac) → Salvar como PDF.</p>
+</main>
+</body>
+</html>

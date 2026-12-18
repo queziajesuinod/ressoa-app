@@ -22,11 +22,12 @@ import type {
   MediaAsset,
   Project,
   ShapeMask,
+  ClipFrame,
 } from "../src/core/types";
 import { fadeWindow } from "../src/core/model";
 import { resolveExportRange } from "../src/core/exportRange";
 import { colorAdjustmentFilters } from "../src/core/color";
-import { applyShapeMask, getCropPixels } from "../src/core/visual";
+import { applyShapeMask, drawFrameShadow, framePixels, getCropPixels } from "../src/core/visual";
 import { findMediaTool, runMediaTool } from "./media";
 import { clipAudioEffects, clipAudioGraph, trackDuckingFilter } from "./audioFilters";
 import { videoTimeFilter } from "./speedFilters";
@@ -379,6 +380,25 @@ async function renderMask(
   return file;
 }
 
+/** RESSOA: recorte — a janela (branca, cantos arredondados) e a sombra dela, no tamanho do quadro. */
+async function renderFrameImages(width: number, height: number, frame: ClipFrame, directory: string): Promise<{ window: string; shadow: string | null }> {
+  const px = framePixels(frame, width, height);
+  const windowCanvas = createCanvas(width, height);
+  const w = windowCanvas.getContext("2d");
+  w.fillStyle = "#ffffff";
+  w.beginPath();
+  w.roundRect(px.x, px.y, px.w, px.h, px.r);
+  w.fill();
+  const windowFile = path.join(directory, `frame-${randomUUID()}.png`);
+  await writeFile(windowFile, windowCanvas.toBuffer("image/png"));
+  if (!(frame.shadow > 0)) return { window: windowFile, shadow: null };
+  const shadowCanvas = createCanvas(width, height);
+  drawFrameShadow(shadowCanvas.getContext("2d") as unknown as CanvasRenderingContext2D, px, frame.shadow, width);
+  const shadowFile = path.join(directory, `frame-shadow-${randomUUID()}.png`);
+  await writeFile(shadowFile, shadowCanvas.toBuffer("image/png"));
+  return { window: windowFile, shadow: shadowFile };
+}
+
 export async function createExportArguments(
   project: Project,
   options: ExportOptions,
@@ -608,9 +628,33 @@ export async function createExportArguments(
           clip.transform.y,
           `(t-${number(clip.start)})`,
         );
-        graph.push(
-          `[base${layer}][layer${layer}]overlay=x='(W-w)/2+(${x})*${number(rx)}':y='(H-h)/2+(${y})*${number(ry)}':eval=frame:eof_action=pass:repeatlast=0:enable='gte(t,${number(clip.start)})*lt(t,${number(clip.start + clip.duration)})':format=auto[base${layer + 1}]`,
-        );
+        const placeOn = (target: string, out: string) =>
+          `[${target}][layer${layer}]overlay=x='(W-w)/2+(${x})*${number(rx)}':y='(H-h)/2+(${y})*${number(ry)}':eval=frame:eof_action=pass:repeatlast=0:enable='gte(t,${number(clip.start)})*lt(t,${number(clip.start + clip.duration)})':format=auto[${out}]`;
+        if (clip.frame && !text) {
+          // RESSOA: recorte — o vídeo vai numa tela transparente, recebe a janela arredondada e entra sobre a sombra.
+          const end = number(clip.start + clip.duration);
+          const enable = `enable='gte(t,${number(clip.start)})*lt(t,${end})'`;
+          const images = await renderFrameImages(options.width, options.height, clip.frame, directory);
+          const still = (file: string) => {
+            const at = input++;
+            args.push("-loop", "1", "-framerate", number(options.fps), "-protocol_whitelist", "file,pipe", "-i", file);
+            return `[${at}:v:0]trim=duration=${end},setpts=PTS-STARTPTS,format=rgba`;
+          };
+          graph.push(`color=c=black@0:s=${options.width}x${options.height}:r=${number(options.fps)}:d=${end},format=rgba[framebase${layer}]`);
+          graph.push(placeOn(`framebase${layer}`, `framed${layer}`));
+          graph.push(`${still(images.window)},alphaextract[framealpha${layer}]`);
+          graph.push(`[framed${layer}]split=2[framergb${layer}][frameold${layer}]`);
+          graph.push(`[frameold${layer}]alphaextract[frameoldalpha${layer}]`);
+          graph.push(`[frameoldalpha${layer}][framealpha${layer}]blend=all_mode=multiply:shortest=1[framecombined${layer}]`);
+          graph.push(`[framergb${layer}][framecombined${layer}]alphamerge=shortest=1[framelayer${layer}]`);
+          let under = `base${layer}`;
+          if (images.shadow) {
+            graph.push(`${still(images.shadow)}[frameshadow${layer}]`);
+            graph.push(`[${under}][frameshadow${layer}]overlay=0:0:eof_action=pass:${enable}:format=auto[shadowed${layer}]`);
+            under = `shadowed${layer}`;
+          }
+          graph.push(`[${under}][framelayer${layer}]overlay=0:0:eof_action=pass:${enable}:format=auto[base${layer + 1}]`);
+        } else graph.push(placeOn(`base${layer}`, `base${layer + 1}`));
         layer++;
       }
       if (audible) {

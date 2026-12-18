@@ -23,7 +23,8 @@ type Props = {
   savedTemplates: CaptionTemplate[];
   initialEdits: CaptionEditsData;
   onClose: () => void;
-  onApply: (template: CaptionTemplate, scope: StyleScope, edits: CaptionEditsData) => Promise<string>;
+  /** `trechos`: a legenda vai só nos trechos que a IA escolhe em cada corte (o resto fica com a do projeto). */
+  onApply: (template: CaptionTemplate, scope: StyleScope, edits: CaptionEditsData, trechos?: { max: number }) => Promise<string>;
   onSaveTemplate: (template: CaptionTemplate) => CaptionTemplate[];
   onDeleteTemplate: (id: string) => CaptionTemplate[];
   onChooseReferences: () => Promise<ReferenceFile[]>;
@@ -79,6 +80,9 @@ export function CaptionStudio({
   const [saved, setSaved] = useState(savedTemplates);
   const [edits, setEdits] = useState<CaptionEditsData>(initialEdits);
   const [scope, setScope] = useState<StyleScope>("cortes");
+  // Onde: na fala inteira ou só em trechos que a IA escolhe (quantos por corte).
+  const [parts, setParts] = useState<"tudo" | "trechos">("tudo");
+  const [perCut, setPerCut] = useState(2);
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -131,7 +135,7 @@ export function CaptionStudio({
     setBusy(true);
     setMessage("");
     try {
-      setMessage(await onApply(template, scope, edits));
+      setMessage(await onApply(template, scope, edits, parts === "trechos" ? { max: perCut } : undefined));
     } catch (err) {
       setMessage(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(err));
     } finally {
@@ -334,6 +338,7 @@ export function CaptionStudio({
                     </select>
                   </label>
                   <label>Espaço entre letras <input type="range" min={-0.1} max={0.3} step={0.01} value={template.letterSpacing} onChange={(e) => set({ letterSpacing: Number(e.target.value) })} /></label>
+                  <label>Espaço entre palavras <input type="range" min={0.1} max={1} step={0.02} value={template.wordSpacing ?? 0.26} onChange={(e) => set({ wordSpacing: Number(e.target.value) })} /></label>
                 </fieldset>
 
                 <fieldset className="ressoa-cap__group">
@@ -348,11 +353,13 @@ export function CaptionStudio({
                     <select value={template.layout} onChange={(e) => set({ layout: e.target.value })}>
                       <option value="empilhado">Empilhado (uma palavra por linha)</option>
                       <option value="espalhado">Espalhado (duas colunas)</option>
+                      <option value="cascata">Cascata (grupos em zigue-zague, descendo)</option>
+                      <option value="comparacao">Comparação (dois rótulos com uma linha entre eles)</option>
                       <option value="linha">Em linha</option>
                     </select>
                   </label>
                   <label>Alinhamento
-                    <select value={template.align ?? "centro"} disabled={template.layout === "espalhado"} onChange={(e) => set({ align: e.target.value })}>
+                    <select value={template.align ?? "centro"} disabled={template.layout === "espalhado" || template.layout === "cascata" || template.layout === "comparacao"} onChange={(e) => set({ align: e.target.value })}>
                       <option value="centro">Centro</option>
                       <option value="esquerda">Esquerda</option>
                       <option value="direita">Direita</option>
@@ -360,7 +367,7 @@ export function CaptionStudio({
                   </label>
                   <label>Largura da linha <input type="range" min={0.3} max={0.9} step={0.02} value={template.maxLineWidth} onChange={(e) => set({ maxLineWidth: Number(e.target.value) })} /> {Math.round(template.maxLineWidth * 100)}%</label>
                   <label>Espaço entre linhas <input type="range" min={0.7} max={1.8} step={0.05} value={template.lineSpacing ?? 1} onChange={(e) => set({ lineSpacing: Number(e.target.value) })} /></label>
-                  <label>Palavras por bloco <input type="number" min={1} max={8} value={template.grouping.maxWords} onChange={(e) => set({ grouping: { ...template.grouping, maxWords: Number(e.target.value) } })} /></label>
+                  <label>Palavras por bloco <input type="number" min={1} max={12} value={template.grouping.maxWords} onChange={(e) => set({ grouping: { ...template.grouping, maxWords: Number(e.target.value) } })} /></label>
                   <label>Pausa que fecha o bloco (s) <input type="number" min={0.15} max={2} step={0.05} value={template.grouping.pauseSeconds} onChange={(e) => set({ grouping: { ...template.grouping, pauseSeconds: Number(e.target.value) } })} /></label>
                   <label>Tempo máximo na tela (s) <input type="number" min={0.4} max={6} step={0.1} value={template.grouping.maxSeconds} onChange={(e) => set({ grouping: { ...template.grouping, maxSeconds: Number(e.target.value) } })} /></label>
                   <label><input type="checkbox" checked={template.grouping.emphasisAlone} onChange={(e) => set({ grouping: { ...template.grouping, emphasisAlone: e.target.checked } })} /> Destaque sozinho no bloco</label>
@@ -550,11 +557,25 @@ export function CaptionStudio({
             <footer className="ressoa-yt__footer">
             <label className="ressoa-cap__scope">
               Aplicar em
-              <select value={scope} disabled={busy} onChange={(e) => setScope(e.target.value as StyleScope)}>
-                <option value="cortes">Todos os cortes</option>
-                <option value="atual">Só este timeline</option>
+              <select value={`${parts}:${scope}`} disabled={busy} onChange={(e) => {
+                const [p, sc] = e.target.value.split(":");
+                setParts(p as "tudo" | "trechos");
+                setScope(sc as StyleScope);
+              }}>
+                <option value="tudo:cortes">Todos os cortes</option>
+                <option value="tudo:atual">Só este timeline</option>
+                <option value="trechos:cortes">Trechos de todos os cortes (a IA escolhe)</option>
+                <option value="trechos:atual">Trechos deste timeline (a IA escolhe)</option>
               </select>
             </label>
+            {parts === "trechos" && (
+              <label className="ressoa-cap__scope" title="A IA escolhe as frases mais fortes. No resto, a legenda continua a do projeto.">
+                Trechos por corte
+                <select value={perCut} disabled={busy} onChange={(e) => setPerCut(Number(e.target.value))}>
+                  {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            )}
             <button type="button" onClick={onClose}>Fechar</button>
             <button type="button" className="primary" disabled={busy} onClick={() => void apply()}>{busy ? "Aplicando…" : "Aplicar"}</button>
           </footer>

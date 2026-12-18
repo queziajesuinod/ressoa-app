@@ -4,6 +4,8 @@ import { validateProject } from "../src/core/model";
 import type { MediaAsset } from "../src/core/types";
 import { buildCaptionBlocks, buildCutsProject, coverScale, CUT_CANVAS, FULL_VIDEO_TIMELINE_NAME, MAX_CUT_SECONDS, snapToWords, type Word } from "../src/ressoa/cuts/buildCutsProject";
 import { CUT_STYLES, RAW_CAPTION_STYLE, VIDEO_TYPES } from "../src/ressoa/cuts/cutStyles";
+import { projectForTimeline } from "../src/ressoa/edit/levels";
+import { BUILT_IN_TEMPLATES } from "../src/ressoa/captions/templates";
 
 const asset: MediaAsset = {
   id: "asset-1", name: "Culto domingo.mp4", path: "C:\\Videos\\Ressoa\\Culto domingo.mp4", url: "reacut-media://asset-1",
@@ -229,5 +231,28 @@ describe("snapToWords (bordas dos cortes nas palavras)", () => {
     const inEdge = (t: number) => WORDS.some((w) => t > w.start + 1e-6 && t < w.end - 1e-6);
     expect(inEdge(video.sourceIn)).toBe(false);
     expect(inEdge(video.sourceIn + video.duration)).toBe(false);
+  });
+});
+
+// RESSOA: o volume de cada corte é medido num projeto só com aquele timeline; antes ele levava a ordem
+// original (ex.: 4) e a validação recusava — o "Aplicar" da Edição não media o volume de nenhum corte além do 1º.
+describe("projectForTimeline", () => {
+  it("gera um projeto válido para qualquer corte, ativo ou não", () => {
+    const project = buildCutsProject({ asset, cuts: CUTS, words: WORDS, videoType: "culto", projectName: "Culto" });
+    const ids = [project.activeTimeline!.id, ...project.otherTimelines!.map((t) => t.id)];
+    for (const id of ids) {
+      const single = projectForTimeline(project, id);
+      const validated = validateProject(JSON.parse(JSON.stringify(single)));
+      expect(validated.activeTimeline).toMatchObject({ id, index: 0 });
+    }
+    const activeLast = { ...project, activeTimeline: { ...project.activeTimeline!, index: 2 } };
+    expect(() => validateProject(JSON.parse(JSON.stringify(projectForTimeline(activeLast, activeLast.activeTimeline.id))))).not.toThrow();
+  });
+});
+
+describe("modelos de legenda", () => {
+  it("cada modelo tem um identificador só dele (repetido, escolher um aplicava o outro)", () => {
+    const ids = BUILT_IN_TEMPLATES.map((t) => t.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

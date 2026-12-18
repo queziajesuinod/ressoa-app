@@ -1,3 +1,4 @@
+import type { MediaAsset } from "../core/types";
 // RESSOA: ponte da licença entre o processo principal e a página (window.ressoaAPI).
 
 export type RessoaLicenseState =
@@ -42,7 +43,7 @@ export interface CutsRequest {
   duration: number;
   videoType: CutsVideoType;
   count: number;
-  /** "local" = whisper.cpp neste computador (grátis); "cloud" = servidor do Ressoa. */
+  /** "local" = whisper.cpp neste computador (grátis); "cloud" = Groq, com a chave da pessoa (modo local) ou o servidor do Ressoa (modo servidor). */
   transcription: CutsTranscription;
 }
 
@@ -127,6 +128,8 @@ export interface CutsResult {
 }
 
 export type CutsProgressEvent = { stage: "setup" | "audio" | "speech" | "transcribe" | "suggest"; percent?: number };
+/** Trabalho rodando no processo principal (transcrição, cortes ou "mais cortes"). */
+export type CutsJobStatus = { kind: "transcricao" | "cortes" | "mais"; startedAt: number; stage: CutsProgressEvent["stage"] | null; percent: number | null };
 
 export interface RessoaAPI {
   /** Transcrição guardada do vídeo (null se ainda não foi transcrito). */
@@ -144,6 +147,12 @@ export interface RessoaAPI {
   }>;
   /** Quadros pequenos (JPEG base64) do vídeo nos instantes pedidos — para achar o rosto. */
   faceFrames: (request: { filepath: string; times: number[]; crop?: { x: number; y: number; w: number; h: number } }) => Promise<{ t: number; jpeg: string | null }[]>;
+  /** Recorte: vídeo só da pessoa (com alfa) de um trecho — quadros para a tela separar a pessoa, máscara de volta. */
+  matteStart: (request: { filepath: string; start: number; duration: number; x: number; y: number; side: number }) => Promise<{ jobId: string; frames: number } | { asset: MediaAsset }>;
+  matteRead: (jobId: string, max: number) => Promise<Uint8Array>;
+  matteWrite: (jobId: string, masks: Uint8Array) => Promise<boolean>;
+  matteFinish: (jobId: string) => Promise<MediaAsset>;
+  matteCancel: (jobId: string) => Promise<boolean>;
   /** Transcrição no computador: disponível neste sistema? já baixada? */
   whisperStatus: () => Promise<WhisperStatus>;
   generateCuts: (request: CutsRequest) => Promise<CutsResult>;
@@ -182,9 +191,18 @@ export interface RessoaAPI {
   /** Fase 5c: a IA estuda as referências e devolve um modelo de legenda (bruto, validar no app). */
   studyCaptions: (request: { references: string[]; notes: string; base?: unknown; fonts?: string[] }) => Promise<{ template: unknown; reading: Record<string, string>; images: number }>;
   cancelStudy: () => Promise<boolean>;
+  /** Estudar edição: a IA estuda vídeos de referência e devolve um modelo de edição (recorte + legenda; validar no app). */
+  /** Modo local: chaves de IA guardadas neste computador (a tela só recebe o fim de cada uma). */
+  aiKeysGet: () => Promise<Record<"GEMINI_API_KEY" | "ANTHROPIC_API_KEY" | "GROQ_API_KEY", string>>;
+  aiKeysSet: (keys: Partial<Record<"GEMINI_API_KEY" | "ANTHROPIC_API_KEY" | "GROQ_API_KEY", string>>) => Promise<Record<"GEMINI_API_KEY" | "ANTHROPIC_API_KEY" | "GROQ_API_KEY", string>>;
+  studyEdit: (request: { references: string[]; notes: string; fonts?: string[] }) => Promise<{ template: unknown; reading: Record<string, string>; images: number; videos?: number }>;
+  /** A IA escolhe os trechos de um corte para a legenda especial (palavras e tempos do corte). */
+  captionMoments: (request: { words: { w: string; s: number; e: number }[]; max: number; style: string }) => Promise<{ start: number; end: number; why: string }[]>;
   /** "Mais cortes": outros trechos do mesmo vídeo, sem repetir os já sugeridos. */
   moreCuts: (request: { filepath: string; count: number }) => Promise<CutsResult>;
   cancelCuts: () => Promise<boolean>;
+  /** O que está rodando agora (null se nada). */
+  cutsStatus: () => Promise<CutsJobStatus | null>;
   onCutsProgress: (callback: (event: CutsProgressEvent) => void) => () => void;
   licenseStatus: () => Promise<RessoaLicenseState>;
   activateLicense: (accessToken: string) => Promise<RessoaLicenseState>;

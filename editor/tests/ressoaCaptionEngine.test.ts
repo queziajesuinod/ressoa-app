@@ -4,7 +4,7 @@ import { validateProject } from "../src/core/model";
 import type { MediaAsset } from "../src/core/types";
 import { buildCutsProject } from "../src/ressoa/cuts/buildCutsProject";
 import {
-  applyTemplateToContent, autoEmphasis, captionLead, entranceKeyframes, groupBlocks, layoutBlock, timelineWords,
+  applyTemplateToContent, autoEmphasis, captionLead, cascadeGroups, comparisonHalves, entranceKeyframes, groupBlocks, layoutBlock, timelineWords,
   CAPTION_TRACK_NAME, type CaptionWord, type Measure,
 } from "../src/ressoa/captions/engine";
 import { BUILT_IN_TEMPLATES, normalizeTemplate } from "../src/ressoa/captions/templates";
@@ -149,6 +149,37 @@ describe("aplicar ao projeto (em massa)", () => {
     expect(styled(next.otherTimelines!.find((t) => t.name.startsWith("Corte 2"))!.clips)).toBe(true);
     expect(next.otherTimelines!.find((t) => t.id === full.id)).toBe(full); // intocado
   });
+
+  it("trechos: o estilo escolhido só nos trechos da IA, a legenda do projeto no resto, sem os dois juntos na tela", async () => {
+    const { applyStyleToProject, styleTargets } = await import("../src/ressoa/captions/applyStyle");
+    const ESPALHADO = BUILT_IN_TEMPLATES.find((t) => t.id === "espalhado")!;
+    const project = buildCutsProject({ asset, words: transcript, videoType: "culto", projectName: "x", cuts: [{ start: 100, end: 140, title: "A" }, { start: 300, end: 340, title: "B" }] });
+    const targets = styleTargets(project, asset, "cortes");
+    expect(targets.map((t) => t.name).some((n) => n.startsWith("Vídeo completo"))).toBe(false);
+    expect(targets).toHaveLength(2);
+    // Só o primeiro corte tem trecho: de 10 s a 14 s do corte.
+    const ranges = new Map([[targets[0].id, [{ start: 10, end: 14 }]]]);
+    const { project: next, timelines, skipped } = applyStyleToProject(project, {
+      asset, transcript, template: ESPALHADO, measure, scope: "cortes", trechos: { base: PREGACAO, ranges },
+    });
+    expect(timelines).toBe(1);
+    expect(skipped).toContain(targets[1].name); // sem trecho: ficou como estava
+    validateProject(JSON.parse(JSON.stringify(next)));
+    const first = targets[0].id === next.activeTimeline?.id ? next.clips : next.otherTimelines!.find((t) => t.id === targets[0].id)!.clips;
+    const captions = first.filter((c) => c.text);
+    const special = captions.filter((c) => c.text!.fontFamily === "Inter");
+    const normal = captions.filter((c) => c.text!.fontFamily === "Archivo Black");
+    expect(special.length).toBeGreaterThan(3);
+    expect(normal.length).toBeGreaterThan(3);
+    for (const c of special) {
+      expect(c.start).toBeGreaterThanOrEqual(10 - 0.5);
+      expect(c.start).toBeLessThan(14);
+    }
+    // Nenhum clipe da legenda normal fica na tela enquanto há legenda especial (e vice-versa).
+    const firstSpecial = Math.min(...special.map((c) => c.start));
+    const lastSpecial = Math.max(...special.map((c) => c.start + c.duration));
+    for (const c of normal) expect(c.start + c.duration <= firstSpecial + 1e-6 || c.start >= lastSpecial - 0.15).toBe(true);
+  });
 });
 
 describe("5b: karaokê, espalhado e modelos novos", () => {
@@ -166,14 +197,86 @@ describe("5b: karaokê, espalhado e modelos novos", () => {
     expect(creio[0].start + creio[0].duration).toBeCloseTo(creio[1].start, 5); // sem buraco
   });
 
-  it("espalhado: uma palavra por linha alternando colunas, dentro da tela", () => {
-    const [block] = groupBlocks([W("o", 0), W("Reino", 0.2), W("de", 0.5), W("Deus", 0.6), W("chega", 0.9)], ESPALHADO, new Set());
-    const placed = layoutBlock(block, ESPALHADO, CANVAS, measure);
-    const reino = placed.find((p) => p.text === "Reino")!;
-    const deus = placed.find((p) => p.text === "Deus")!;
-    expect(Math.sign(reino.x)).not.toBe(Math.sign(deus.x)); // colunas opostas
-    expect(deus.y).toBeGreaterThan(reino.y);
-    for (const p of placed) expect(Math.abs(p.x) + 1).toBeLessThan(CANVAS.width / 2);
+  it("espalhado: a frase inteira, uma palavra por linha, alternando as bordas da tela (como a referência)", () => {
+    const frase = "o Reino de Deus chega através da pessoa de Jesus Cristo".split(" ").map((w, i) => W(w, i * 0.35));
+    const blocks = groupBlocks(frase, ESPALHADO, new Set());
+    expect(blocks).toHaveLength(1); // a frase toda num bloco só
+    const placed = layoutBlock(blocks[0], ESPALHADO, CANVAS, measure);
+    expect(placed.map((p) => p.text)).toEqual(frase.map((w) => w.word));
+    const half = CANVAS.width / 2;
+    const width = (p: (typeof placed)[number]) => measure(p.text, p.style);
+    placed.forEach((p, i) => {
+      if (i % 2 === 0) expect(p.x - width(p) / 2 + half).toBeCloseTo(CANVAS.width * 0.15, 0); // esquerda, alinhada à esquerda
+      else expect(p.x + width(p) / 2 + half).toBeCloseTo(CANVAS.width * 0.885, 0); // direita, alinhada à direita
+      if (i % 2 === 1) expect(p.y).toBe(placed[i - 1].y); // o par fica na mesma linha
+    });
+    const rows = [...new Set(placed.map((p) => p.y))];
+    expect(rows).toHaveLength(6);
+    expect(rows[1] - rows[0]).toBeGreaterThan(CANVAS.height * 0.1); // linhas bem abertas
+    for (const p of placed) {
+      expect(p.y + half * 0 + CANVAS.height / 2).toBeGreaterThan(140);
+      expect(p.y + CANVAS.height / 2).toBeLessThan(CANVAS.height - 260);
+      expect(p.start).toBeLessThanOrEqual(frase.find((w) => w.key === p.key)!.start); // aparece quando é falada
+      expect(p.end).toBe(blocks[0].end); // e fica até a frase acabar
+    }
+  });
+
+  it("cascata: a frase em grupos de até 3 linhas que trocam de lado e descem (como a referência)", () => {
+    const CASCATA = BUILT_IN_TEMPLATES.find((t) => t.id === "cascata")!;
+    const frase = "você quer ver Deus agindo na sua vida?".split(" ").map((w, i) => W(w, i * 0.3));
+    const [block] = groupBlocks(frase, CASCATA, new Set([frase[4].key]));
+    expect(block.words).toHaveLength(8);
+    expect(cascadeGroups(block.words).map((g) => g.map((l) => l.map((w) => w.word).join(" ")))).toEqual([["você", "quer", "ver"], ["Deus", "agindo"], ["na", "sua", "vida?"]]);
+    const placed = layoutBlock(block, CASCATA, CANVAS, measure);
+    const at = (t: string) => placed.find((p) => p.text === t)!;
+    const left = (t: string) => at(t).x - measure(t, at(t).style) / 2 + CANVAS.width / 2;
+    const right = (t: string) => at(t).x + measure(t, at(t).style) / 2 + CANVAS.width / 2;
+    expect(left("você")).toBeCloseTo(CANVAS.width * 0.17, 0); // 1º grupo: esquerda
+    expect(right("Deus")).toBeCloseTo(CANVAS.width * 0.87, 0); // 2º grupo: direita
+    expect(right("agindo")).toBeCloseTo(CANVAS.width * 0.87, 0);
+    expect(left("na")).toBeCloseTo(CANVAS.width * 0.17, 0); // 3º: esquerda de novo
+    expect(at("quer").y).toBeGreaterThan(at("você").y); // empilhado
+    expect(at("Deus").y).toBeGreaterThan(at("ver").y); // e descendo
+    expect(at("na").y).toBeGreaterThan(at("agindo").y);
+    expect(at("agindo").style.fontFamily).toBe("Playfair Display Italic");
+    for (const p of placed) expect(p.end).toBe(block.end);
+  });
+
+  it("comparação: dois rótulos nas bordas, na mesma altura, e a linha entre eles antes do segundo", () => {
+    const COMP = BUILT_IN_TEMPLATES.find((t) => t.id === "comparacao")!;
+    const frase = "1% de oração 1% de sucesso".split(" ").map((w, i) => W(w, i * 0.4));
+    expect(comparisonHalves(frase as never).map((h) => h.map((w) => w.word).join(" "))).toEqual(["1% de oração", "1% de sucesso"]);
+    expect(comparisonHalves([W("fé", 0), W("é", 0.3), W("confiança", 0.6), W("total", 0.9)] as never).map((h) => h.length)).toEqual([2, 2]); // sem repetição: ao meio
+    const [block] = groupBlocks(frase, COMP, new Set());
+    const placed = layoutBlock(block, COMP, CANVAS, measure);
+    const line = placed.find((p) => p.text.startsWith("—"))!;
+    expect(line).toBeDefined();
+    expect(new Set(placed.map((p) => p.y)).size).toBe(1); // tudo na mesma altura
+    const at = (t: string, n = 0) => placed.filter((p) => p.text === t)[n];
+    const leftEdge = at("1%").x - measure("1%", at("1%").style) / 2 + CANVAS.width / 2;
+    expect(leftEdge).toBeCloseTo(CANVAS.width * 0.07, 0);
+    const right = at("sucesso");
+    expect(right.x + measure("sucesso", right.style) / 2 + CANVAS.width / 2).toBeCloseTo(CANVAS.width * 0.93, 0);
+    expect(line.x).toBeGreaterThan(at("oração").x);
+    expect(line.x).toBeLessThan(at("1%", 1).x);
+    expect(line.start).toBeLessThan(at("1%", 1).start); // a linha chega antes do segundo rótulo
+    expect(line.start).toBeGreaterThanOrEqual(at("oração").start - 0.5);
+  });
+
+  it("cascata: palavrinha vai com a seguinte e duas seguidas viram linha própria", () => {
+    const words = "uma conexão entre o seu coração e o coração de Deus".split(" ").map((w, i) => ({ ...W(w, i * 0.3), role: "conteudo" as const }));
+    expect(cascadeGroups(words as never).map((g) => g.map((l) => l.map((w) => w.word).join(" ")))).toEqual([
+      ["uma", "conexão", "entre"], ["o seu", "coração", "e o"], ["coração", "de", "Deus"],
+    ]);
+  });
+
+  it("espalhado: palavras compridas lado a lado diminuem para não se encostarem", () => {
+    const [block] = groupBlocks([W("completamente", 0), W("transformado", 0.4)], ESPALHADO, new Set());
+    const [a, b] = layoutBlock(block, ESPALHADO, CANVAS, measure);
+    expect(a.style.fontSize).toBeLessThan(ESPALHADO.sizes.body);
+    const aRight = a.x + measure(a.text, a.style) / 2;
+    const bLeft = b.x - measure(b.text, b.style) / 2;
+    expect(bLeft - aRight).toBeGreaterThan(CANVAS.width * 0.05);
   });
 
   it("todos os modelos prontos geram legendas válidas no projeto", async () => {

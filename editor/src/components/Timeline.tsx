@@ -75,6 +75,12 @@ export interface TimelineProps {
   onRedo?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
+  /** RESSOA: Entrada/Saída (segundos no timeline) marcadas no "Vídeo completo"; null = sem marca. */
+  inOut?: { in: number | null; out: number | null };
+  /** RESSOA: arrastar a Entrada ou a Saída na régua. */
+  onInOutDrag?: (which: "in" | "out", time: number) => void;
+  /** RESSOA: botões do corte manual, na barra do timeline. */
+  rangeTools?: ReactNode;
 }
 
 const GUTTER = 158;
@@ -589,6 +595,21 @@ export default function Timeline(props: TimelineProps) {
     const finish = () => {};
     listenForGesture(move, finish);
   };
+  // RESSOA: arrasta a Entrada/Saída do corte manual pela régua.
+  const dragInOut = (event: ReactPointerEvent, which: "in" | "out") => {
+    if (event.button !== 0 || !props.onInOutDrag) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const onDrag = props.onInOutDrag;
+    const move = (e: PointerEvent) =>
+      onDrag(which, snapToFrame(Math.max(0, locate(e.clientX, e.clientY).x / pps), project.fps));
+    listenForGesture(move, () => {});
+  };
+  const inMark = props.inOut?.in ?? null;
+  const outMark = props.inOut?.out ?? null;
+  const markStart = inMark ?? 0;
+  const markEnd = outMark ?? (inMark !== null ? Math.max(inMark, ...project.clips.map((c) => c.start + c.duration)) : 0);
+  const showMarks = inMark !== null || outMark !== null;
   const startSelection = (event: ReactPointerEvent) => {
     if (event.button !== 0) return;
     const start = locate(event.clientX, event.clientY);
@@ -770,6 +791,7 @@ export default function Timeline(props: TimelineProps) {
             <SlidersHorizontal size={16} />
           </button>}
           {props.beatTools}
+          {props.rangeTools}
         </div>
         <div className="tl-toolbar-end">
           <span className="tl-duration">
@@ -850,6 +872,20 @@ export default function Timeline(props: TimelineProps) {
                   <i />
                 </div>
               ))}
+              {showMarks && (
+                <div
+                  className="tl-inout"
+                  style={{ left: markStart * pps, width: Math.max(0, markEnd - markStart) * pps }}
+                  aria-hidden="true"
+                >
+                  {inMark !== null && (
+                    <i className="tl-inout-handle tl-inout-handle--in" title={ui("入点（拖动调整）", "In (drag to adjust)")} onPointerDown={(e) => dragInOut(e, "in")} />
+                  )}
+                  {outMark !== null && (
+                    <i className="tl-inout-handle tl-inout-handle--out" title={ui("出点（拖动调整）", "Out (drag to adjust)")} onPointerDown={(e) => dragInOut(e, "out")} />
+                  )}
+                </div>
+              )}
               <div
                 className="tl-ruler-playhead"
                 style={{ left: playhead * pps }}
@@ -1330,6 +1366,17 @@ export default function Timeline(props: TimelineProps) {
                 <Film size={16} /> {ui("从素材库拖入视频、图片或音频，开始创作", "Drag video, images or audio from the library to get started")}</span>
             )}
           </div>
+          {showMarks && (
+            <div
+              className="tl-inout-shade"
+              style={{
+                left: GUTTER + markStart * pps,
+                width: Math.max(0, markEnd - markStart) * pps,
+                top: RULER,
+                height: Math.max(tracksHeight, ROW),
+              }}
+            />
+          )}
           <div
             className="tl-playhead"
             style={{

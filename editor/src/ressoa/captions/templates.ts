@@ -38,7 +38,7 @@ export interface CaptionPunch {
 }
 /** "rapida": some em metade do tempo da entrada, e só quando há respiro antes do próximo bloco. */
 export type CaptionExit = "corte" | "fade" | "rapida";
-export type CaptionLayout = "linha" | "empilhado" | "espalhado";
+export type CaptionLayout = "linha" | "empilhado" | "espalhado" | "cascata" | "comparacao";
 export type CaptionCase = "original" | "minusculas" | "maiusculas";
 
 export interface CaptionTemplate {
@@ -70,6 +70,8 @@ export interface CaptionTemplate {
   align?: CaptionAlign;
   /** Fase 7: espaço entre linhas (multiplica o espaçamento do layout). */
   lineSpacing?: number;
+  /** Espaço entre as palavras, em fração do tamanho da letra (padrão 0,26). */
+  wordSpacing?: number;
   /** Fase 7: cor/caixa na palavra que está sendo falada. */
   highlight?: CaptionHighlight | null;
   /** Fase 7: rodízio da cor de acento a cada bloco. */
@@ -129,6 +131,9 @@ export interface CaptionVfx {
   /** Palavra de destaque "respira" (pulsa de leve) enquanto está na tela. */
   breathe?: boolean;
 }
+
+/** Espaço entre palavras quando o modelo não diz (fração do tamanho da letra). */
+export const DEFAULT_WORD_SPACING = 0.26;
 
 export const NO_VFX: CaptionVfx = { glow: null, underlineEmphasis: null, stamp: false };
 
@@ -230,24 +235,24 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
   {
     id: "espalhado",
     name: "Espalhado",
-    description: "Das suas referências: palavras em duas colunas, uma por linha, aparecendo quando são faladas.",
+    description: "Das suas referências: a frase toda em volta da pessoa, uma palavra por linha alternando esquerda e direita, cada uma aparecendo quando é falada.",
     builtIn: true,
     fonts: {
       base: { family: "Inter", weight: 800, italic: false, color: WHITE },
-      emphasis: { family: "Playfair Display Italic", weight: 700, italic: true, color: WHITE },
+      emphasis: { family: "Inter", weight: 800, italic: false, color: WHITE },
     },
-    sizes: { body: 62, emphasisScale: 1.9, connectorScale: 0.75 },
+    sizes: { body: 96, emphasisScale: 1, connectorScale: 1 },
     textCase: "original",
-    letterSpacing: -0.03,
+    letterSpacing: -0.045,
     stroke: { color: "#000000", width: 0 },
-    shadow: { color: "#0000008C", blur: 14, offsetY: 4 },
+    shadow: { color: "#00000080", blur: 12, offsetY: 3 },
     box: null,
     layout: "espalhado",
-    positionY: 0.42,
+    positionY: 0.5,
     maxLineWidth: 0.42,
-    grouping: { maxWords: 5, pauseSeconds: 0.5, maxSeconds: 3.6, emphasisAlone: false },
-    animation: { entrance: "desfoque", duration: 0.2, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
-    emphasisPerCut: 2,
+    grouping: { maxWords: 12, pauseSeconds: 0.7, maxSeconds: 6, emphasisAlone: false },
+    animation: { entrance: "desfoque", duration: 0.25, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 0,
     vfx: NO_VFX,
   },
   {
@@ -434,6 +439,126 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     emphasisPerCut: 0,
     vfx: NO_VFX,
   },
+  {
+    id: "no-peito",
+    name: "No peito",
+    description: "Da referência de culto: legenda pequena no meio da tela, poucas palavras, cada uma entrando com desfoque; as palavras fortes crescem em serifa.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 700, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Playfair Display Italic", weight: 700, italic: true, color: "#FFFFFF" },
+    },
+    sizes: { body: 54, emphasisScale: 2.2, connectorScale: 0.85 },
+    textCase: "original",
+    letterSpacing: -0.035,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#00000080", blur: 10, offsetY: 3 },
+    box: null,
+    layout: "linha",
+    positionY: 0.5,
+    maxLineWidth: 0.55,
+    avoidFace: false,
+    grouping: { maxWords: 3, pauseSeconds: 0.35, maxSeconds: 1.6, emphasisAlone: false },
+    animation: { entrance: "desfoque", duration: 0.18, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 2,
+    vfx: NO_VFX,
+  },
+  {
+    id: "palavra-grande",
+    name: "Palavra grande",
+    description: "Da referência de culto (abertura): as palavras pequenas em volta e a palavra forte enorme no meio — \"quando PREGAMOS o evangelho\".",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 700, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Inter", weight: 900, italic: false, color: "#FFFFFF" },
+    },
+    sizes: { body: 56, emphasisScale: 2.4, connectorScale: 0.85 },
+    textCase: "original",
+    letterSpacing: -0.045,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#00000080", blur: 12, offsetY: 3 },
+    box: null,
+    layout: "empilhado",
+    positionY: 0.48,
+    maxLineWidth: 0.7,
+    avoidFace: false,
+    grouping: { maxWords: 4, pauseSeconds: 0.4, maxSeconds: 2.2, emphasisAlone: false },
+    animation: { entrance: "desfoque", duration: 0.2, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 4,
+    vfx: NO_VFX,
+  },
+  {
+    id: "cascata",
+    name: "Cascata",
+    description: "Da referência de culto (abertura): a frase em grupos empilhados que trocam de lado e descem em zigue-zague — esquerda no alto, direita no meio, esquerda embaixo —, com a palavra forte em serifa.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 800, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Playfair Display Italic", weight: 700, italic: true, color: "#FFFFFF" },
+    },
+    sizes: { body: 88, emphasisScale: 1.5, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: -0.045,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#00000080", blur: 12, offsetY: 3 },
+    box: null,
+    layout: "cascata",
+    positionY: 0.47,
+    maxLineWidth: 0.42,
+    avoidFace: false,
+    grouping: { maxWords: 10, pauseSeconds: 0.6, maxSeconds: 4.5, emphasisAlone: false },
+    animation: { entrance: "desfoque", duration: 0.2, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 3,
+    vfx: NO_VFX,
+  },
+  {
+    id: "comparacao",
+    name: "Comparação",
+    description: "Da referência de culto: \"1% de oração ——— 1% de sucesso\" — dois rótulos pequenos, um em cada borda, com uma linha entre eles que aparece antes do segundo. Para usar em trechos.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 800, italic: false, color: "#FFFFFF" },
+      emphasis: { family: "Inter", weight: 800, italic: false, color: "#FFFFFF" },
+    },
+    sizes: { body: 34, emphasisScale: 1, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: -0.04,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#00000099", blur: 10, offsetY: 2 },
+    box: null,
+    layout: "comparacao",
+    positionY: 0.5,
+    maxLineWidth: 0.86,
+    avoidFace: false,
+    grouping: { maxWords: 10, pauseSeconds: 0.8, maxSeconds: 6, emphasisAlone: false },
+    animation: { entrance: "fade", duration: 0.2, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 0,
+    vfx: NO_VFX,
+  },
+  {
+    id: "neon",
+    name: "Neon",
+    description: "Da referência de culto (momento P&B): legenda pequena amarelo-limão no meio da tela, que salta no preto e branco.",
+    builtIn: true,
+    fonts: {
+      base: { family: "Inter", weight: 700, italic: false, color: "#D4FF3A" },
+      emphasis: { family: "Inter", weight: 800, italic: false, color: "#D4FF3A" },
+    },
+    sizes: { body: 54, emphasisScale: 1, connectorScale: 1 },
+    textCase: "original",
+    letterSpacing: -0.035,
+    stroke: { color: "#000000", width: 0 },
+    shadow: { color: "#00000099", blur: 10, offsetY: 3 },
+    box: null,
+    layout: "linha",
+    positionY: 0.5,
+    maxLineWidth: 0.6,
+    avoidFace: false,
+    grouping: { maxWords: 3, pauseSeconds: 0.35, maxSeconds: 1.6, emphasisAlone: false },
+    animation: { entrance: "desfoque", duration: 0.18, reveal: "palavra", exit: "corte", karaoke: false, dimOpacity: 0.45 },
+    emphasisPerCut: 0,
+    vfx: NO_VFX,
+  },
   // ——— Fase 7: modelos com as opções novas (cor na palavra falada, caixa, sombra dura, rodízio, soco) ———
   {
     id: "contorno-forte",
@@ -585,8 +710,8 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     highlight: { mode: "atual", color: "#1F4FFF", box: null },
   },
   {
-    id: "gigante",
-    name: "Gigante",
+    id: "gigante-elastico",
+    name: "Gigante elástico",
     description: "Uma palavra por vez, enorme, alternando branco e amarelo, com contorno e sombra dura; entra elástica.",
     builtIn: true,
     fonts: {
@@ -609,8 +734,8 @@ export const BUILT_IN_TEMPLATES: readonly CaptionTemplate[] = [
     colorCycle: { colors: ["#FFFFFF", "#FFD23F"], target: "todas" },
   },
   {
-    id: "documentario",
-    name: "Documentário",
+    id: "documentario-esquerda",
+    name: "Documentário à esquerda",
     description: "Sóbrio, alinhado à esquerda, letra leve; o destaque em serifa itálica cai no lugar. Números destacados.",
     builtIn: true,
     fonts: {
@@ -691,11 +816,11 @@ export function normalizeTemplate(input: unknown, base: CaptionTemplate = BUILT_
       : null,
     box: t.box === null ? null : isColor(t.box) ? String(t.box) : base.box,
     ...optionalExtras(t, base),
-    layout: pick(t.layout, ["linha", "empilhado", "espalhado"] as const, base.layout),
+    layout: pick(t.layout, ["linha", "empilhado", "espalhado", "cascata", "comparacao"] as const, base.layout),
     positionY: clampNum(t.positionY, 0.12, 0.86, base.positionY),
     maxLineWidth: clampNum(t.maxLineWidth, 0.3, 0.9, base.maxLineWidth),
     grouping: {
-      maxWords: Math.round(clampNum(grouping.maxWords, 1, 8, base.grouping.maxWords)),
+      maxWords: Math.round(clampNum(grouping.maxWords, 1, 12, base.grouping.maxWords)),
       pauseSeconds: clampNum(grouping.pauseSeconds, 0.15, 2, base.grouping.pauseSeconds),
       maxSeconds: clampNum(grouping.maxSeconds, 0.4, 6, base.grouping.maxSeconds),
       emphasisAlone: typeof grouping.emphasisAlone === "boolean" ? grouping.emphasisAlone : base.grouping.emphasisAlone,
@@ -733,6 +858,7 @@ function optionalExtras(t: Partial<CaptionTemplate>, base: CaptionTemplate): Par
   if (has(t, "boxRadius") || base.boxRadius !== undefined) out.boxRadius = clampNum(t.boxRadius, 0, 1, base.boxRadius ?? 0);
   if (has(t, "align") || base.align !== undefined) out.align = pick(t.align, ["centro", "esquerda", "direita"] as const, base.align ?? "centro");
   if (has(t, "lineSpacing") || base.lineSpacing !== undefined) out.lineSpacing = clampNum(t.lineSpacing, 0.7, 1.8, base.lineSpacing ?? 1);
+  if (has(t, "wordSpacing") || base.wordSpacing !== undefined) out.wordSpacing = clampNum(t.wordSpacing, 0.1, 1.2, base.wordSpacing ?? DEFAULT_WORD_SPACING);
   if (has(t, "emphasizeNumbers") || base.emphasizeNumbers !== undefined) {
     out.emphasizeNumbers = typeof t.emphasizeNumbers === "boolean" ? t.emphasizeNumbers : base.emphasizeNumbers ?? false;
   }

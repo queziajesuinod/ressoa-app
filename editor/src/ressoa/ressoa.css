@@ -198,6 +198,14 @@
 @media (prefers-reduced-motion: reduce) {
   .ressoa-yt__fill--indeterminate { animation: none; }
 }
+/* Sem sinal de vida há um tempo: avisa (sem alarmar) e lembra que dá para cancelar. */
+.ressoa-yt__quiet {
+  margin: 6px 0 0;
+  color: #f0c36a;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.ressoa-yt__progress .ressoa-yt__hint { margin-top: 6px; }
 .ressoa-yt__error {
   margin: 0;
   color: #ff7a7a;
@@ -343,6 +351,10 @@
 .ressoa-rail button.active { background: #4f8cff26; color: var(--accent, #6ea0ff); }
 .ressoa-rail button:focus-visible { outline: 2px solid var(--accent, #4f8cff); outline-offset: 1px; }
 .ressoa-rail__spacer { flex: 1; }
+/* Etapa Vídeo trabalhando (mesmo com a tela fechada). */
+.ressoa-rail__working { position: absolute; top: 5px; right: 9px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.18); border-top-color: var(--accent, #16c4cb); animation: ressoa-rail-spin 0.9s linear infinite; }
+@keyframes ressoa-rail-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ressoa-rail__working { animation: none; border-color: var(--accent, #16c4cb); } }
 .ressoa-rail__badge { position: absolute; top: 4px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent, #4f8cff); color: #fff; font-size: 10px; font-style: normal; line-height: 16px; }
 .ressoa-left__main, .ressoa-tools { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
 /* A coluna rola inteira: nenhum painel é espremido (antes o "Retranscrever" encolhia e vazava por cima da Legenda). */
@@ -457,3 +469,185 @@
 .ressoa-publish__list small { opacity: .7; }
 .ressoa-publish__state { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; }
 .ressoa-publish__state progress { flex: 1; }
+
+/* RESSOA: aba Recorte da Edição (vídeo numa caixa sobre fundo de cor/imagem). */
+.ressoa-recorte__look { align-items: center; }
+.ressoa-recorte__preview { width: 162px; height: 288px; border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); align-self: center; }
+.ressoa-recorte__shapes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ressoa-recorte__source { position: relative; overflow: hidden; border-radius: 6px; line-height: 0; }
+.ressoa-recorte__source img { width: 100%; height: auto; display: block; }
+.ressoa-recorte__band {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center;
+  background: repeating-linear-gradient(135deg, rgba(230, 70, 90, 0.55) 0 8px, rgba(230, 70, 90, 0.35) 8px 16px);
+  color: #fff; font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: 0.04em; text-transform: uppercase;
+}
+.ressoa-recorte__swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ressoa-recorte__swatch { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.18); cursor: pointer; }
+.ressoa-recorte__swatch[aria-checked="true"] { border-color: var(--accent, #16c4cb); box-shadow: 0 0 0 2px rgba(22, 196, 203, 0.35); }
+.ressoa-recorte__swatch:focus-visible { outline: 2px solid var(--accent, #16c4cb); outline-offset: 2px; }
+.ressoa-recorte__custom input[type="color"] { width: 30px; height: 26px; padding: 0; border: none; background: none; cursor: pointer; }
+.ressoa-recorte__range { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: end; }
+.ressoa-recorte__range input[type="number"] { width: 100%; }
+
+/* RESSOA: aba Estudar edição (modelo de edição a partir de vídeos de referência). */
+.ressoa-study__refs, .ressoa-study__models { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ressoa-study__refs li { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
+.ressoa-study__refs li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ressoa-study__refs li button { padding: 2px 4px; }
+.ressoa-study__previews { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.ressoa-study__thumb { width: 135px; height: 240px; }
+.ressoa-study__full { width: 135px; height: 240px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #2a2c33; color: var(--muted, #9aa0aa); font-size: 12px; flex-shrink: 0; }
+.ressoa-study__reading { margin: 0; display: grid; gap: 6px; }
+.ressoa-study__reading div { display: grid; grid-template-columns: 110px 1fr; gap: 8px; font-size: 12px; line-height: 1.4; }
+.ressoa-study__reading dt { color: var(--muted, #9aa0aa); }
+.ressoa-study__reading dd { margin: 0; }
+.ressoa-study__models li { display: flex; gap: 10px; align-items: flex-start; }
+.ressoa-study__models li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ressoa-study__models .ressoa-study__thumb, .ressoa-study__models .ressoa-study__full { width: 72px; height: 128px; font-size: 10px; }
+
+/* RESSOA: aba Estilos (estilo em um clique: legenda + recorte + edição). */
+.ressoa-styles { display: flex; flex-direction: column; gap: 10px; }
+.ressoa-styles__top { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.ressoa-styles__top > p { flex: 1 1 320px; margin: 0; }
+.ressoa-styles__title { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.ressoa-styles__grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.ressoa-styles__card { display: flex; gap: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); }
+.ressoa-styles__card--new { border-color: var(--accent, #16c4cb); box-shadow: 0 0 0 2px rgba(22, 196, 203, 0.25); }
+.ressoa-styles__thumbs { display: flex; gap: 6px; flex-shrink: 0; }
+.ressoa-styles__thumb { width: 96px; height: 171px; border-radius: 8px; }
+.ressoa-styles__info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ressoa-styles__info > p { margin: 0; }
+.ressoa-styles__chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.ressoa-styles__chips li { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(22, 196, 203, 0.12); color: var(--text, #e8e8ea); }
+.ressoa-styles__info .ressoa-ov__actions { margin-top: auto; }
+.ressoa-styles__make { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.ressoa-styles__save { display: flex; gap: 6px; flex: 1 1 320px; }
+.ressoa-styles__save input { flex: 1; min-width: 0; }
+.ressoa-styles__message { font-weight: 500; }
+
+/* RESSOA: Ferramentas › Texto e Áudio para cortes (com a biblioteca original na outra metade). */
+.ressoa-tool-switch { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ressoa-tool-switch__tabs { display: flex; gap: 4px; padding: 8px 10px 0; flex-shrink: 0; }
+.ressoa-tool-switch__tabs button { flex: 1; padding: 6px 10px; border-radius: 8px 8px 0 0; border: 1px solid rgba(255, 255, 255, 0.08); border-bottom: none; background: transparent; color: inherit; opacity: 0.7; font: inherit; font-size: 12px; cursor: pointer; }
+.ressoa-tool-switch__tabs button.active { background: rgba(22, 196, 203, 0.12); color: #16c4cb; opacity: 1; font-weight: 600; }
+.ressoa-tool-switch__body { flex: 1; min-height: 0; overflow: hidden; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.ressoa-tools-panel { height: 100%; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ressoa-tools-panel h3 { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.ressoa-tools-panel > p { margin: 0; }
+.ressoa-tools-panel__data { border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 8px 10px; }
+.ressoa-tools-panel__data summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.ressoa-tools-panel__data summary small { font-weight: 400; opacity: 0.6; }
+.ressoa-tools-panel__fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-top: 8px; }
+.ressoa-tools-panel__fields label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; opacity: 0.85; }
+.ressoa-tools-panel__fields input, .ressoa-tools-panel__fields textarea { font: inherit; font-size: 12px; padding: 5px 7px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(0, 0, 0, 0.25); color: inherit; resize: vertical; }
+.ressoa-tools-panel__wide { grid-column: 1 / -1; }
+.ressoa-tools-panel__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.ressoa-tools-panel__item { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); }
+.ressoa-tools-panel__item > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ressoa-tools-panel__item strong { font-size: 13px; }
+.ressoa-tools-panel__item small { font-size: 11px; opacity: 0.6; }
+.ressoa-tools-panel__item p { margin: 2px 0 0; font-size: 11px; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ressoa-tools-panel__item > div > small { color: #16c4cb; opacity: 0.85; }
+.ressoa-tools-panel__item--siga > div > small, .ressoa-tools-panel__item--amem > div > small, .ressoa-tools-panel__item--envie > div > small { color: #ffffff; }
+.ressoa-tools-panel__item--pergunta > div > small, .ressoa-tools-panel__item--serie > div > small { color: #ffd84d; }
+.ressoa-tools-panel__item > button, .ressoa-tools-panel__sound > button:last-child { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(22, 196, 203, 0.5); background: rgba(22, 196, 203, 0.12); color: #16c4cb; font: inherit; font-size: 12px; cursor: pointer; }
+.ressoa-tools-panel__item > button:hover:not(:disabled), .ressoa-tools-panel__sound > button:last-child:hover:not(:disabled) { background: rgba(22, 196, 203, 0.25); }
+.ressoa-tools-panel button:disabled { opacity: 0.5; cursor: default; }
+.ressoa-tools-panel__play { width: 28px; height: 28px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.05); color: inherit; cursor: pointer; }
+.ressoa-tools-panel__play:hover { border-color: #16c4cb; color: #16c4cb; }
+.ressoa-tools-panel__sounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.ressoa-tools-panel__sounds small { display: block; font-size: 11px; opacity: 0.6; margin-bottom: 4px; }
+.ressoa-tools-panel__sounds ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ressoa-tools-panel__sound { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.ressoa-tools-panel__sound span { flex: 1; font-size: 12px; }
+.ressoa-tools-panel__sound > button:last-child { padding: 4px 7px; }
+.ressoa-tools-panel__link { align-self: flex-start; padding: 0; border: none; background: none; color: #16c4cb; font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* RESSOA: Estudar edição — peças (cada tipo de legenda e o módulo de edição) para gravar separado. */
+.ressoa-study__parts h4 { margin: 4px 0 2px; font-size: 13px; }
+.ressoa-study__parts > p { margin: 0 0 6px; }
+.ressoa-study__parts ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.ressoa-study__part { display: flex; gap: 10px; padding: 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); }
+.ressoa-study__part > div:last-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.ressoa-study__part strong { font-size: 12px; }
+.ressoa-study__part small { font-size: 11px; opacity: 0.7; }
+.ressoa-study__badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }
+.ressoa-study__badge--new { background: rgba(22, 196, 203, 0.18); color: #16c4cb; font-weight: 600; }
+.ressoa-study__edit-icon { width: 96px; min-height: 80px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(242, 107, 33, 0.14); color: #f26b21; font-size: 12px; font-weight: 600; }
+
+/* Trecho a trecho do estudo: uma linha por trecho. */
+.ressoa-study__reading dd { white-space: pre-line; }
+.ressoa-study__part button { padding: 4px 10px; border-radius: 7px; border: 1px solid rgba(22, 196, 203, 0.5); background: rgba(22, 196, 203, 0.12); color: #16c4cb; font: inherit; font-size: 12px; cursor: pointer; }
+.ressoa-study__part button:hover:not(:disabled) { background: rgba(22, 196, 203, 0.25); }
+.ressoa-study__part button:disabled { border-color: rgba(255, 255, 255, 0.12); background: transparent; color: inherit; opacity: 0.6; cursor: default; }
+.ressoa-edit__forget { align-self: flex-start; padding: 0; border: none; background: none; color: #e8806a; font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* RESSOA: Configurações › Chaves de IA (modo local). */
+.ressoa-ai-keys { display: flex; flex-direction: column; gap: 10px; margin: 0.5rem 0 1rem; padding: 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); }
+.ressoa-ai-keys h3 { display: flex; align-items: center; gap: 6px; margin: 0; }
+.ressoa-ai-keys > p { margin: 0; }
+.ressoa-ai-keys__row { display: flex; flex-direction: column; gap: 4px; }
+.ressoa-ai-keys__name { display: flex; align-items: baseline; gap: 8px; }
+.ressoa-ai-keys__name em { font-style: normal; font-size: 11px; }
+.ressoa-ai-keys__ok { color: #16c4cb; }
+.ressoa-ai-keys__missing { opacity: 0.6; }
+.ressoa-ai-keys__input { display: flex; gap: 6px; }
+.ressoa-ai-keys__input input { flex: 1; min-width: 0; font-family: monospace; }
+.ressoa-ai-keys__actions { display: flex; align-items: center; gap: 10px; }
+
+/* RESSOA: corte manual no "Vídeo completo" — Entrada/Saída (I/O) e "Criar corte", na barra do timeline. */
+.ressoa-inout {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid #2a2f37;
+}
+.ressoa-inout > button {
+  min-width: 26px;
+  font-weight: 600;
+}
+.ressoa-inout__range {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #f5b542;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.tl-toolbar .ressoa-inout__create {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 10px;
+  color: #1b1405;
+  background: #f5b542;
+  border-radius: 6px;
+}
+.tl-toolbar .ressoa-inout__create:hover:not(:disabled) {
+  background: #ffc75e;
+}
+.tl-toolbar .ressoa-inout__create:disabled {
+  color: #8a8f98;
+  background: #23272e;
+  cursor: not-allowed;
+}
+
+/* RESSOA: Personalizar um estilo do "Tudo de uma vez" (cores e nome). */
+.ressoa-styles__card--open { border-color: rgba(22, 196, 203, 0.5); }
+.ressoa-styles__edited { font-weight: 400; font-size: 11px; color: #f5b542; }
+.ressoa-styles__info .ressoa-ov__actions { flex-wrap: wrap; }
+.ressoa-styles__custom { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); }
+.ressoa-styles__custom > label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.ressoa-styles__custom input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; background: none; cursor: pointer; }
+.ressoa-styles__custom input[type="color"]:disabled { opacity: 0.35; cursor: not-allowed; }
+.ressoa-styles__custom > p { flex-basis: 100%; margin: 0; }
+.ressoa-styles__custom-save { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.ressoa-styles__custom-save input { flex: 1 1 140px; min-width: 0; }
+
+/* RESSOA: fechar a aba de um corte na linha do tempo (a galeria abre de novo com 2 cliques). */
+.timeline-tab { display: inline-flex; align-items: center; flex: none; }
+.timeline-tab-list .timeline-tab-close { display: inline-flex; align-items: center; justify-content: center; padding: 3px 3px; margin-left: -2px; border-color: transparent; background: transparent; color: var(--muted, #8a8f98); opacity: 0.55; }
+.timeline-tab:hover .timeline-tab-close, .timeline-tab-close:focus-visible { opacity: 1; }
+.timeline-tab-list .timeline-tab-close:hover { color: var(--text, #e8e8ea); background: rgba(255, 255, 255, 0.08); }

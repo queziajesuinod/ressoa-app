@@ -1,7 +1,7 @@
 import { timelineContent } from "../../core/projectTimelines";
 import type { MediaAsset, Project, ProjectTimeline, TextStyle } from "../../core/types";
 import { FULL_VIDEO_TIMELINE_NAME } from "../cuts/buildCutsProject";
-import { applyTemplateToContent, type CaptionEdits, type Measure, type TranscriptWord } from "./engine";
+import { applyTemplateToContent, type CaptionEdits, type CaptionSpecial, type Measure, type TranscriptWord } from "./engine";
 import type { FaceZone } from "./faceZone";
 import { applyTextFont } from "./textFont";
 import { BUILT_IN_TEMPLATES, normalizeTemplate, type CaptionTemplate } from "./templates";
@@ -10,6 +10,22 @@ import { BUILT_IN_TEMPLATES, normalizeTemplate, type CaptionTemplate } from "./t
 // de uma vez (edição em massa). O vídeo completo de 2 h fica com a legenda simples.
 
 export type StyleScope = "atual" | "cortes";
+
+/** Timelines que recebem a legenda neste escopo (os cortes com o vídeo; nunca o vídeo completo em "cortes"). */
+export function styleTargets(project: Project, asset: Pick<MediaAsset, "id">, scope: StyleScope): { id: string; name: string; content: ReturnType<typeof timelineContent> }[] {
+  const out: { id: string; name: string; content: ReturnType<typeof timelineContent> }[] = [];
+  const active = project.activeTimeline;
+  const activeName = active?.name ?? "";
+  if (active && (scope === "atual" || activeName !== FULL_VIDEO_TIMELINE_NAME) && hasVideo(project.clips, asset)) {
+    out.push({ id: active.id, name: activeName, content: timelineContent(project) });
+  }
+  if (scope === "cortes") {
+    for (const t of project.otherTimelines ?? []) {
+      if (t.name !== FULL_VIDEO_TIMELINE_NAME && hasVideo(t.clips, asset)) out.push({ id: t.id, name: t.name, content: timelineContent(t) });
+    }
+  }
+  return out;
+}
 
 export interface ApplyResult {
   project: Project;
@@ -29,8 +45,13 @@ export function applyStyleToProject(project: Project, input: {
   scope: StyleScope;
   /** Faixa do rosto de cada timeline (por id): a legenda sai de cima dela. */
   faceZones?: Map<string, FaceZone>;
+  /**
+   * Só em trechos: `template` vai nos trechos de cada timeline (por id) e `base` no resto.
+   * Timeline sem trecho fica como estava.
+   */
+  trechos?: { base: CaptionTemplate; ranges: Map<string, { start: number; end: number }[]> };
 }): ApplyResult {
-  const { asset, transcript, template, measure, edits, scope, faceZones } = input;
+  const { asset, transcript, template, measure, edits, scope, faceZones, trechos } = input;
   const skipped: string[] = [];
   let words = 0;
   let timelines = 0;
@@ -38,7 +59,14 @@ export function applyStyleToProject(project: Project, input: {
 
   const run = (name: string, content: ReturnType<typeof timelineContent>, timelineId?: string) => {
     const zone = timelineId ? faceZones?.get(timelineId) : undefined;
-    const result = applyTemplateToContent(content, asset, transcript, template, measure, edits, zone);
+    let result: { content: typeof content; words: number };
+    if (trechos) {
+      const ranges = timelineId ? trechos.ranges.get(timelineId) ?? [] : [];
+      const special: CaptionSpecial = { template, ranges };
+      result = ranges.length ? applyTemplateToContent(content, asset, transcript, trechos.base, measure, edits, zone, special) : { content, words: 0 };
+    } else {
+      result = applyTemplateToContent(content, asset, transcript, template, measure, edits, zone);
+    }
     if (!result.words) skipped.push(name);
     else {
       words += result.words;
@@ -87,6 +115,11 @@ export function loadProjectStyle(projectId: string): CaptionTemplate {
     /* estilo corrompido: volta ao padrão */
   }
   return BUILT_IN_TEMPLATES[0];
+}
+
+/** A pessoa já aplicou um estilo neste projeto (senão os cortes estão com a legenda simples). */
+export function hasProjectStyle(projectId: string): boolean {
+  return localStorage.getItem(STYLE_KEY(projectId)) !== null;
 }
 
 export function saveProjectStyle(projectId: string, template: CaptionTemplate): void {

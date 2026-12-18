@@ -45,5 +45,6 @@ export default defineConfig(({ command }) => ({
   // RESSOA: não herdar o postcss.config.js do app web na raiz do repositório.
   css: { postcss: {} },
   base: "./",
-  server: { host: "127.0.0.1", port: 5173, strictPort: true },
+  // RESSOA: não vigiar o instalador sendo gerado (release/) nem o build de mídia: o Windows trava arquivos em uso.
+  server: { host: "127.0.0.1", port: 5173, strictPort: true, watch: { ignored: ["**/release/**", "**/.media-build/**", "**/media-tools/**"] } },
 }));

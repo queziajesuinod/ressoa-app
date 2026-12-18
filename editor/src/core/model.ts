@@ -637,6 +637,18 @@ export function validateProject(input: unknown): Project {
       num(mask.feather, "蒙版羽化", 0, 0.5);
       bool(mask.invert, "蒙版反转");
     }
+    // RESSOA: recorte — janela fixa na tela.
+    if (c.frame !== undefined) {
+      if (c.text !== undefined) fail("recorte em texto");
+      const frame = object(c.frame, "recorte");
+      const fx = num(frame.x, "recorte X", 0, 1),
+        fy = num(frame.y, "recorte Y", 0, 1),
+        fw = num(frame.width, "recorte largura", 0.01, 1),
+        fh = num(frame.height, "recorte altura", 0.01, 1);
+      if (fx + fw > 1 + 1e-9 || fy + fh > 1 + 1e-9) fail("recorte fora do quadro");
+      num(frame.radius, "recorte cantos", 0, 0.5);
+      num(frame.shadow, "recorte sombra", 0, 1);
+    }
     const adjustments = object(c.adjustments, "颜色调整");
     num(adjustments.brightness, "亮度", -1, 1);
     num(adjustments.contrast, "对比度", 0, 3);

@@ -1,11 +1,12 @@
 {
   "name": "ressoa-editor",
-  "version": "0.9.1",
+  "version": "1.0.0",
   "private": true,
   "description": "An open source offline desktop video editor informed by REA research",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "ressoa": {
+    "mode": "local",
     "apiUrl": "http://localhost:3010",
     "licensePublicKey": ""
   },
@@ -17,6 +18,7 @@
     "test": "vitest run",
     "test:i18n": "tsx tests/i18n-browser.ts",
     "test:watch": "vitest",
+    "test:ai": "node --test ai/test/",
     "dist": "npm run build && electron-builder",
     "dist:mac": "npm run build && electron-builder --mac --dir",
     "preview": "vite preview",
@@ -62,9 +64,12 @@
     "templates:previews": "tsx scripts/generate-template-previews.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.78.0",
     "@mediapipe/tasks-vision": "1.4.0",
     "@napi-rs/canvas": "^1.0.11",
+    "axios": "^1.22.0",
     "deno": "^2.9.9",
+    "form-data": "^4.0.7",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -93,6 +98,8 @@
     "files": [
       "dist/**",
       "dist-electron/**",
+      "ai/**",
+      "!ai/test/**",
       "package.json",
       "LICENSE",
       "THIRD_PARTY_NOTICES.md",

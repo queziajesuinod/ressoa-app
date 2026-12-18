@@ -3,6 +3,7 @@ import type { Clip, MediaAsset, Project, ProjectTimeline } from "../../core/type
 import { FULL_VIDEO_TIMELINE_NAME } from "../cuts/buildCutsProject";
 import { finalEmphasis, timelineWords, type CaptionEdits, type TranscriptWord } from "../captions/engine";
 import type { CaptionTemplate } from "../captions/templates";
+import type { FaceSample } from "./recorte";
 import { applyVideoEffectsToContent, LOOKS, type Density, type LookId, type VideoEffectsOptions, type ZoomStrength } from "./videoEffects";
 import { accentColor, ACCENT_STYLES, applyTransitionsToContent, chooseAccentTimes, joinTimes, type OverlayAccent, type TransitionOptions } from "./transitions";
 import { applyMusicToContent, MOODS, NO_MUSIC, type MoodId, type MusicOptions } from "./music";
@@ -29,6 +30,7 @@ const ORANGE = "#F26B21";
 const NO_TRANSITIONS: TransitionOptions = { enabled: false, style: "alternar", color: ORANGE, maxPerCut: 2 };
 
 export const BUILT_IN_EDITS: readonly EditTemplate[] = [
+
   {
     id: "pregacao",
     name: "Pregação",
@@ -119,6 +121,16 @@ export const BUILT_IN_EDITS: readonly EditTemplate[] = [
     sounds: NO_SOUNDS,
     music: NO_MUSIC,
   },
+  {
+    id: "palco-vibrante",
+    name: "Palco vibrante",
+    description: "Da referência de culto: contraste quente, trocas de enquadramento perto/longe a cada frase, acentos de cor laranja (ou seus overlays) com whoosh nas trocas, a pessoa em silhueta branca na primeira troca e um momento P&B fechado numa pergunta, com a legenda em neon.",
+    builtIn: true,
+    video: { look: "contraste", zoom: { enabled: true, density: "media", strength: "forte", punchOnEmphasis: false }, momentoPB: true },
+    transitions: { enabled: true, style: "misto", color: ORANGE, maxPerCut: 5, onJoins: true, silhouette: true },
+    sounds: { enabled: true, transition: "sound-whoosh", emphasis: "nenhum", pb: "sound-impact", volume: 0.75, maxEmphasis: 0 },
+    music: { enabled: true, mood: "inspirador", volume: 0.35, duckDb: 14, fadeIn: 0.8, fadeOut: 1.8 },
+  },
 ];
 
 const pick = <T extends string>(v: unknown, options: readonly T[], fallback: T): T => (options.includes(v as T) ? (v as T) : fallback);
@@ -144,6 +156,7 @@ export function normalizeEdit(input: unknown, base: EditTemplate = BUILT_IN_EDIT
       momentoPB: typeof v.momentoPB === "boolean" ? v.momentoPB : base.video.momentoPB,
       // Opcional: só aparece se veio ou se a base tem (edições salvas antes continuam iguais).
       ...("hideJoins" in v || base.video.hideJoins !== undefined ? { hideJoins: typeof v.hideJoins === "boolean" ? v.hideJoins : base.video.hideJoins ?? true } : {}),
+      ...("follow" in v || base.video.follow !== undefined ? { follow: typeof v.follow === "boolean" ? v.follow : base.video.follow ?? true } : {}),
     },
     transitions: normalizeTransitions(t.transitions, base.transitions ?? NO_TRANSITIONS),
     sounds: normalizeSounds(t.sounds, soundsBase(t, base)),
@@ -201,6 +214,7 @@ function normalizeTransitions(input: unknown, base: TransitionOptions): Transiti
     // Fase 7 (opcionais: modelos salvos antes continuam iguais).
     ...("onJoins" in t || base.onJoins !== undefined ? { onJoins: typeof t.onJoins === "boolean" ? t.onJoins : base.onJoins ?? false } : {}),
     ...(overlays !== undefined ? { overlays } : {}),
+    ...("silhouette" in t || base.silhouette !== undefined ? { silhouette: typeof t.silhouette === "boolean" ? t.silhouette : base.silhouette ?? false } : {}),
   };
 }
 
@@ -239,7 +253,9 @@ export function timelineSilences(videos: Pick<Clip, "start" | "duration" | "sour
 
 /** Aplica o modelo de edição aos cortes (o vídeo completo de 2 h fica como está). */
 export function applyEditToProject(project: Project, input: {
-  asset: Pick<MediaAsset, "id">;
+  asset: Pick<MediaAsset, "id"> & Partial<Pick<MediaAsset, "width" | "height">>;
+  /** Maior rosto em cada instante do vídeo (para sempre enquadrar quem fala). */
+  faces?: FaceSample[];
   transcript: TranscriptWord[];
   captionTemplate: CaptionTemplate;
   edits?: CaptionEdits;
@@ -282,7 +298,8 @@ export function applyEditToProject(project: Project, input: {
     }
     const words = timelineWords(content, asset, transcript, edits.corrections);
     const emphasis = finalEmphasis(words, captionTemplate, edits);
-    const result = applyVideoEffectsToContent(content, asset, words, emphasis, edit.video);
+    const follow = input.faces?.length && asset.width && asset.height ? { asset: { width: asset.width, height: asset.height }, faces: input.faces } : undefined;
+    const result = applyVideoEffectsToContent(content, asset, words, emphasis, edit.video, follow);
     timelines += 1;
     beats += result.beats;
     if (result.pb) pbMoments += 1;
@@ -323,6 +340,33 @@ export function applyEditToProject(project: Project, input: {
   ];
   const assets = added.length ? [...project.assets, ...added] : project.assets;
   return { project: { ...project, ...(root ?? {}), assets, otherTimelines: others }, timelines, beats, pbMoments, accents, overlays: usedOverlays.size, sounds, music, skipped };
+}
+
+// ---- Minhas edições (módulos de edição salvos, ex.: vindos do Estudar edição) ----
+const SAVED_EDITS_KEY = "ressoa.savedEdits";
+export const MAX_SAVED_EDITS = 30;
+
+export function loadSavedEdits(): EditTemplate[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(SAVED_EDITS_KEY) || "[]");
+    return Array.isArray(list)
+      ? list.filter((t) => t && typeof t === "object" && typeof t.id === "string").slice(0, MAX_SAVED_EDITS).map((t) => ({ ...normalizeEdit(t), builtIn: false }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomEdit(edit: EditTemplate): EditTemplate[] {
+  const next = [{ ...edit, builtIn: false }, ...loadSavedEdits().filter((t) => t.id !== edit.id)].slice(0, MAX_SAVED_EDITS);
+  localStorage.setItem(SAVED_EDITS_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function deleteCustomEdit(id: string): EditTemplate[] {
+  const next = loadSavedEdits().filter((t) => t.id !== id);
+  localStorage.setItem(SAVED_EDITS_KEY, JSON.stringify(next));
+  return next;
 }
 
 // ---- Onde fica guardado ----

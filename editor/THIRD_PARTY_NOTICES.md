@@ -56,6 +56,8 @@ The app's `Contents/Resources/media-tools/` directory contains the executables, 
 
 Windows x64 installers from ReaCut 0.9.1 include the same pinned FFmpeg and x264 sources and statically link [zlib 1.4](https://zlib.net/fossils/zlib-1.4.tar.gz) under its original zlib license. The app's `resources/media-tools/` includes the exact source archives, hashes, original license texts and [Windows build recipe](scripts/build-windows-media-tools.sh). The executables require only Windows system DLLs.
 
+**Ressoa (Windows x64, a partir da 1.0.0):** o instalador do Ressoa leva o FFmpeg e o FFprobe **9.1** sem modificação, da build estática "full" de [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (código-fonte: [FFmpeg commit 74e4393595](https://github.com/FFmpeg/FFmpeg/commit/74e4393595)). Essa build é distribuída sob **GPL-3.0** (sem `--enable-nonfree`). Em `resources/media-tools/` vão juntos o texto da licença (`FFMPEG-LICENSE.txt`) e o README da build com a configuração completa e as versões de cada biblioteca externa (`FFMPEG-BUILD-README.txt`). Os programas rodam como processos separados; o código do Ressoa/ReaCut continua MIT.
+
 ReaCut invokes these tools as separate local processes. ReaCut source remains MIT and bundled components retain their own licenses. User-selected FFmpeg tools have their own configurations and licenses.
 
 REA is a development research tool from [morluto/rea](https://github.com/morluto/rea). Its tools are not imported, copied into the runtime, or required to run ReaCut. The public research report distinguishes observed behavior from inference and original design. Raw local evidence remains excluded from the repository.

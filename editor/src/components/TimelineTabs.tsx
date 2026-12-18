@@ -1,17 +1,20 @@
-import { CopyPlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { CopyPlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { canDeleteTimeline } from "../ressoa/timelineDelete"; // RESSOA
 import { useState } from "react";
 import { MAX_PROJECT_TIMELINES, MAX_TIMELINE_NAME, projectTimelineLabels } from "../core/projectTimelines";
 import type { Project } from "../core/types";
 import { useUITranslation } from "../i18n";
 
-export default function TimelineTabs({ project, onOpen, onCreate, onRename, onDelete }: {
+export default function TimelineTabs({ project, onOpen, onCreate, onRename, onDelete, closedIds, onCloseTab }: {
   project: Project;
   onOpen: (id: string) => void;
   onCreate: (name: string, defaultName: string, duplicate: boolean) => void;
   onRename: (name: string) => void;
   /** RESSOA: excluir o timeline aberto. */
   onDelete?: () => void;
+  /** RESSOA: abas fechadas (o timeline continua no projeto; a galeria de cortes abre de novo). */
+  closedIds?: string[];
+  onCloseTab?: (id: string) => void;
 }) {
   const ui = useUITranslation();
   const [name, setName] = useState<string | null>(null);
@@ -21,12 +24,20 @@ export default function TimelineTabs({ project, onOpen, onCreate, onRename, onDe
   const active = labels.find(label => label.id === activeId)!;
   const limitReached = labels.length >= MAX_PROJECT_TIMELINES;
 
+  // RESSOA: a aba aberta sempre aparece; as fechadas, não.
+  const shown = closedIds?.length ? labels.filter(l => l.id === activeId || !closedIds.includes(l.id)) : labels;
+  const canClose = !!onCloseTab && shown.length > 1;
   return <div className="timeline-tabs">
     <div className="timeline-tab-list" role="group" aria-label={ui("工程时间线", "Project timelines")}>
-      {labels.map(timeline => <button key={timeline.id} aria-pressed={activeId === timeline.id}
-        type="button" title={timeline.name} onClick={() => { setName(null); onOpen(timeline.id); }}>
-        {timeline.name}
-      </button>)}
+      {shown.map(timeline => <span key={timeline.id} className="timeline-tab">
+        <button aria-pressed={activeId === timeline.id}
+          type="button" title={timeline.name} onClick={() => { setName(null); onOpen(timeline.id); }}>
+          {timeline.name}
+        </button>
+        {canClose && <button type="button" className="timeline-tab-close" aria-label={`Fechar a aba ${timeline.name}`}
+          title="Fechar a aba (o corte continua na galeria: clique 2 vezes nele para abrir de novo)"
+          onClick={() => { setName(null); onCloseTab!(timeline.id); }}><X size={11} /></button>}
+      </span>)}
     </div>
     {name === null ? <>
       <button aria-label={ui("新建时间线", "New timeline")} title={ui("新建时间线", "New timeline")} disabled={limitReached}

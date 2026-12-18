@@ -54,7 +54,7 @@ describe("modelos da Fase 7", () => {
     const asset: MediaAsset = { id: "a1", name: "c.mp4", path: "C:\\c.mp4", url: "x", kind: "video", duration: 600, width: 1920, height: 1080, fps: 30, hasAudio: true };
     const transcript = Array.from({ length: 400 }, (_, i) => ({ word: i % 9 === 0 ? "doze" : i % 7 === 0 ? "de" : `palavra${i}`, start: i * 0.45, end: i * 0.45 + 0.35, energy: (i % 5) / 4 }));
     const project = buildCutsProject({ asset, words: transcript, videoType: "culto", projectName: "x", cuts: [{ start: 20, end: 50, title: "A" }] });
-    for (const id of ["contorno-forte", "pilula", "caixa-na-fala", "ciclo-de-cores", "condensada-neon", "fita-amarela", "gigante", "documentario"]) {
+    for (const id of ["contorno-forte", "pilula", "caixa-na-fala", "ciclo-de-cores", "condensada-neon", "fita-amarela", "gigante-elastico", "documentario-esquerda"]) {
       const { content } = applyTemplateToContent(project, asset, transcript, byId(id), measure);
       expect(() => validateProject(JSON.parse(JSON.stringify({ ...project, ...content }))), id).not.toThrow();
     }

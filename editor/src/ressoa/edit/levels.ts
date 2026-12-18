@@ -52,13 +52,14 @@ export function levelPlans(project: Project, assetId: string, scope: "atual" | "
 
 /** Projeto com UM timeline (o pedido) na raiz: a análise do editor mede os clipes da raiz. */
 export function projectForTimeline(project: Project, timelineId: string): Project {
-  if (project.activeTimeline?.id === timelineId) return { ...project, otherTimelines: [] };
+  // Um timeline só: a ordem dele vira 0 (com a ordem original, ex. 4, a validação recusava e o volume não era medido).
+  if (project.activeTimeline?.id === timelineId) return { ...project, activeTimeline: { ...project.activeTimeline, index: 0 }, otherTimelines: [] };
   const t = (project.otherTimelines ?? []).find((x) => x.id === timelineId);
   if (!t) throw new Error("Timeline não encontrado.");
   return {
     ...project,
     ...timelineContent(t),
-    activeTimeline: { id: t.id, name: t.name, index: t.index },
+    activeTimeline: { id: t.id, name: t.name, index: 0 },
     otherTimelines: [],
   };
 }

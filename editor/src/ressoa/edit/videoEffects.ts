@@ -3,6 +3,8 @@ import { id, snapToFrame } from "../../core/model";
 import type { Adjustments, Clip, Keyframe, MediaAsset, TimelineContent } from "../../core/types";
 import type { CaptionWord } from "../captions/engine";
 import { hideJoins } from "../cuts/joins";
+import { isRecorteBw, type FaceSample } from "./recorte"; // RESSOA: a Edição respeita o recorte
+import { followKeyframes } from "./followSpeaker"; // RESSOA: sempre enquadrar quem fala
 
 // RESSOA (Fase 6a): efeitos no VÍDEO dos cortes — cor (look), zoom preso às frases e o "momento
 // P&B" numa pergunta forte. Regras de contenção (estudo fabrica/motion-vox, reimplementadas): todo
@@ -49,6 +51,8 @@ export interface VideoEffectsOptions {
   momentoPB: boolean;
   /** Esconde as emendas do corte montado (enquadramento que assenta devagar + som sem estalo). Padrão: ligado. */
   hideJoins?: boolean;
+  /** Sempre enquadrar quem fala: o quadro acompanha a pessoa principal quando ela anda. Padrão: ligado. */
+  follow?: boolean;
 }
 
 const kf = (time: number, property: Keyframe["property"], value: number, easing: Keyframe["easing"] = "easeInOut"): Keyframe => ({
@@ -106,7 +110,9 @@ export function mergeContinuous(clips: Clip[], fps: number): Clip[] {
       && !prev.speedCurve && !c.speedCurve && Math.abs(prev.speed - c.speed) < 1e-6
       && Math.abs(prev.start + prev.duration - c.start) < tol
       && Math.abs(prev.sourceIn + prev.duration * prev.speed - c.sourceIn) < tol
-      && prev.transform.x === c.transform.x && prev.transform.y === c.transform.y;
+      && prev.transform.x === c.transform.x && prev.transform.y === c.transform.y
+      // Recorte: caixa diferente (plano aberto/fechado) é outro pedaço.
+      && JSON.stringify(prev.frame ?? null) === JSON.stringify(c.frame ?? null);
     if (joinable) {
       out[out.length - 1] = {
         ...prev,
@@ -195,6 +201,8 @@ export function applyVideoEffectsToContent(
   words: CaptionWord[],
   emphasis: Set<string>,
   options: VideoEffectsOptions,
+  /** Rostos medidos no vídeo (maior rosto por instante) e o tamanho do vídeo: para acompanhar quem fala. */
+  follow?: { asset: Pick<MediaAsset, "width" | "height">; faces: FaceSample[] },
 ): VideoEffectsResult {
   const fps = content.fps;
   const isVideo = (c: Clip) => c.assetId === asset.id && !c.text;
@@ -225,13 +233,22 @@ export function applyVideoEffectsToContent(
     levelOffset += 1 + beats.filter((b) => b > c.start && b < c.start + c.duration).length;
     return {
       ...c,
-      adjustments: { ...(inPb ? LOOKS.pb.adjustments : look), blur: c.adjustments.blur },
+      // O preto e branco da abertura/fechamento do recorte fica (o visual vale para o resto).
+      adjustments: { ...(inPb ? LOOKS.pb.adjustments : c.frame && isRecorteBw(c.adjustments) ? c.adjustments : look), blur: c.adjustments.blur },
       keyframes: [...c.keyframes.filter((k) => k.property !== "scale"), ...keyframes],
     };
   });
 
   // Emendas: o zoom da Edição já troca o enquadramento em cada trecho; sem ele, o assentamento lento faz isso.
   if (options.hideJoins !== false) clips = hideJoins(clips, fps, { zoom: !options.zoom.enabled });
+
+  // Sempre enquadrar quem fala: a posição acompanha o rosto (depois do zoom, que ela respeita).
+  if (options.follow !== false && follow?.faces.length) {
+    clips = clips.map((c) => {
+      const keys = followKeyframes(c, follow.asset, content, follow.faces);
+      return keys ? { ...c, transform: { ...c.transform, x: keys[0].value }, keyframes: [...c.keyframes.filter((k) => k.property !== "x"), ...keys] } : c;
+    });
+  }
 
   // Legenda do momento P&B em cor de destaque (como na referência: "muitas vezes?" em amarelo-limão).
   const recolored = pb

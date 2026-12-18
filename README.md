@@ -1,66 +1,46 @@
-# ressoa-app
+# Ressoa
 
-SaaS multi-tenant para **transcrever vídeos do YouTube, gerar cortes verticais (9:16) com legenda e publicar** — base extraída do módulo de vídeos do Portal IECG.
+Editor de vídeo para **cortes de pregação**: baixa o vídeo, transcreve, a IA escolhe os melhores cortes (9:16),
+e o app faz legenda, recorte, edição e exporta — tudo **no computador** (Windows e Mac).
 
-- **Cada contrato = um tenant**, com **schema Postgres próprio** (`t_<slug>`). Isolamento por schema-per-tenant.
-- Usuário conecta o próprio canal do YouTube (OAuth), sincroniza, transcreve (API paga Groq), gera cortes e publica/baixa.
-- Banco de dados **separado** do portal.
+## Pastas
 
-## Arquitetura de tenancy
+| Pasta | O que é |
+|-------|---------|
+| `editor/` | **O app de desktop** (Electron + React). Base: ReaCut (MIT). É o que vai para o instalador. |
+| `editor/ai/` | A IA do app (escolha de cortes, Estudar edição, trechos de legenda, transcrição na nuvem). Roda **dentro do app**, com as chaves de IA de cada pessoa. |
+| `server/` | Servidor de **licença por token de acesso** — fica para a assinatura pela web, no futuro. Hoje o app roda em **modo local** e não precisa dele. |
+| `docs/` | `MANUAL.md` (instalação e uso) e `PLANO-DESKTOP.md` (histórico e decisões). |
 
-Dois planos no mesmo banco:
-
-| Plano | Schema | Conteúdo |
-|-------|--------|----------|
-| Controle | `control` | `tenants` (contratos), `users` (login), `user_tenants` (vínculo) |
-| Por contrato | `t_<slug>` | dados de vídeo: canais, vídeos, transcrições, clips |
-
-Fluxo do request: JWT → `tenantContext` resolve o contrato → injeta `req.models.*` já ligados ao schema do contrato (`Model.schema(t_slug)`, pool-safe). O código do módulo de vídeo roda sem saber que é multi-tenant.
-
-## Estrutura (Fase 0)
-
-```
-server/
-  config/config.js            # config do Postgres (tenancy dinâmica, sem searchPath fixo)
-  db/
-    index.js                  # init do Sequelize + carrega models de controle e tenant
-    tenancy.js                # schemaForTenant, provisionTenantSchema, tenantModels
-    tenantMigrations.js       # runner das tabelas POR-tenant (dinâmico por schema)
-  models/
-    control/                  # Tenant, User, UserTenant (schema control)
-    tenant/                   # (Fase 2) models do vídeo, sem schema fixo
-  middlewares/
-    autenticado.js            # JWT
-    tenantContext.js          # resolve contrato + injeta req.models
-  migrations/                 # migrations do PLANO DE CONTROLE (sequelize-cli)
-  routers/health.js
-  scripts/smokeTenancy.js     # prova o isolamento entre dois contratos
-  index.js                    # boot Express
-```
-
-## Rodar
+## App (editor/)
 
 ```bash
-cp .env.example .env               # ajuste DB_* para um Postgres próprio (NÃO o do portal)
-
-# IMPORTANTE: --ignore-scripts evita um `prepare: husky install` herdado de
-# algumas dependências (erro de publicação delas). Depois roda o DLL manualmente.
-npm install --ignore-scripts
-npm run build:dll                  # bundle DLL de dev (uma vez)
-
-npm run control:migrate            # cria schema control + tabelas
-npm run smoke:tenancy              # prova o isolamento schema-per-tenant
-npm run smoke:auth                 # prova signup->schema + login
-npm start                          # sobe API (/api/*) + frontend (mesma porta 3010)
+cd editor
+npm install
+npm run dev                  # desenvolvimento
+npm test                     # testes do editor (vitest)
+npm run test:ai              # testes da IA (node --test)
+npm run dist:win             # instalador do Windows (release/Ressoa-<versão>-x64-Setup.exe)
+npm run dist:mac:installer   # instalador do Mac (.dmg) — só num Mac (ou pelo GitHub Actions)
 ```
 
-O `server/` serve **tanto a API (`/api/*`) quanto o frontend React** (dev: webpack-hot-middleware; prod: `npm run build` + `npm run start:prod`). Front em `http://localhost:3010`, login em `/login`, cadastro em `/cadastro`.
+O modo vem de `editor/package.json` → `"ressoa".mode`:
 
-## Roadmap
+- `"local"` (atual): sem ativação; a IA usa as chaves guardadas em **Configurações › Chaves de IA**.
+- `"server"` (futuro): ativação por token no servidor (`"ressoa".apiUrl` em HTTPS e `"ressoa".licensePublicKey`).
 
-- **Fase 0 — Scaffold** ✅ repo + fundação schema-per-tenant
-- **Fase 1 — Plano de controle**: cadastro/login self-service, provisionamento de contrato
-- **Fase 2 — Módulo de vídeo (tenant-scoped)**: portar models/services/rotas/frontend
-- **Fase 3 — Transcrição Groq**: substituir Whisper local
-- **Fase 4 — Clips**: render (ffmpeg/face-track) + publish por tenant
-- **Trilha paralela — OAuth Google**: verificação do app (escopos youtube.*)
+Os instaladores do Windows e do Mac também saem pelo GitHub Actions (`.github/workflows/release.yml`) ao criar uma tag `v*`.
+
+## Servidor de licença (server/)
+
+```bash
+npm install
+cp .env.example .env                                   # banco PostgreSQL + LICENSE_SIGNING_KEY
+npm run control:migrate                                # planos, tokens e computadores ativados
+npm run license -- keygen                              # chave que assina as licenças
+npm run license -- create-token --plan pro --days 30   # token de acesso (também: plans, list, extend, block, devices…)
+npm start
+npm run test:server
+```
+
+Rotas: `GET /api/health` e as de ativação, renovação e desativação em `/api/desktop`.

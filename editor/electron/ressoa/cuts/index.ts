@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import type { BrowserWindow } from "electron";
 import { findMediaTool } from "../../mediaTools";
+import { localMode } from "../config";
+import { localPost, localTranscribe } from "../ai/local";
 import { runProcess } from "../youtube/process";
 import { installWhisper, transcribeLocal, whisperStatus } from "../whisper";
 import { wordsToSegments } from "../whisper/whisperParse";
@@ -12,6 +14,14 @@ import { phrasesForAi } from "./phrases";
 import { addSuggested, carryEdits, parseEdits, parsePieces, parseSaved, remapEditKeys, withoutSuggested, type SavedVideo, type SuggestedCut } from "./videoStore";
 import { alignWordsToSpeech, markWordPauses, PAUSE_HOP_SECONDS, silencesFromLevels, wordEnergy } from "../../../src/ressoa/cuts/pauses";
 import { aggregateLevels, classifySeconds, createTimeMap, FRAME_SECONDS, readFrameLevels, speechRegions, speechSelectFilter, subtractRanges, type TimeRange } from "./speechDetect";
+
+/** RESSOA: trabalho em andamento (transcrição, cortes ou "mais cortes"), para a tela mostrar ao reabrir. */
+type CutsJobStatus = {
+  kind: "transcricao" | "cortes" | "mais";
+  startedAt: number;
+  stage: "setup" | "audio" | "speech" | "transcribe" | "suggest" | null;
+  percent: number | null;
+};
 
 // RESSOA (Fase 2b): gera os cortes de um vídeo baixado.
 //   1. extrai o áudio (mp3 mono 32 kbps — ~14 MB por hora) com o ffmpeg do editor;
@@ -132,13 +142,26 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
   fetchImpl?: typeof fetch;
 }) {
   let active: AbortController | null = null;
+  // RESSOA: o que está rodando agora — a tela "Vídeo" mostra isso ao ser reaberta (antes só dizia "já existe").
+  let job: CutsJobStatus | null = null;
+  const begin = (kind: CutsJobStatus["kind"], controller: AbortController) => {
+    active = controller;
+    job = { kind, startedAt: Date.now(), stage: null, percent: null };
+  };
+  const end = () => {
+    active = null;
+    job = null;
+  };
 
   const progress = (stage: "setup" | "audio" | "speech" | "transcribe" | "suggest", percent?: number) => {
+    if (job) job = { ...job, stage, percent: typeof percent === "number" ? percent : null };
     const win = getWindow();
     if (win && !win.webContents.isDestroyed()) win.webContents.send("ressoa:cuts-progress", { stage, percent });
   };
 
   async function call(creds: Credentials, base: string, pathname: string, init: RequestInit, timeoutMs: number, signal: AbortSignal) {
+    // Modo local: a IA roda aqui dentro, com as chaves da pessoa (nada vai para o servidor do Ressoa).
+    if (localMode()) return localPost(pathname, init.body, timeoutMs, signal);
     let res: Response;
     try {
       res = await fetchImpl(new URL(pathname, base).toString(), {
@@ -147,7 +170,8 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });
     } catch (err) {
-      if (signal.aborted) throw new Error("Geração de cortes cancelada.");
+      if (signal.aborted) throw new Error("Cancelado.");
+      if (err instanceof Error && err.name === "TimeoutError") throw new Error("O servidor do Ressoa demorou demais para responder. Tente de novo em instantes.");
       throw new Error("Sem conexão com o servidor do Ressoa. Verifique a internet e tente de novo.");
     }
     if (!res.ok) throw new Error(await readError(res));
@@ -218,6 +242,10 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
 
   async function transcribeInCloud(creds: Credentials, base: string, speechPath: string, signal: AbortSignal): Promise<Transcript> {
     progress("transcribe");
+    if (localMode()) {
+      const local = await localTranscribe(speechPath, "pt", TRANSCRIBE_TIMEOUT_MS, signal) as Transcript;
+      return { ...local, segments: Array.isArray(local.segments) ? local.segments : [] };
+    }
     const form = new FormData();
     form.append("languageHint", "pt");
     form.append("audio", new Blob([await readFile(speechPath)], { type: "audio/mpeg" }), "audio.mp3");
@@ -286,7 +314,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
     if (request.transcription === "cloud" && !base) throw new Error("Esta versão do Ressoa está sem a configuração do servidor.");
     warmPreview?.(request.filepath);
     const controller = new AbortController();
-    active = controller;
+    begin("transcricao", controller);
     const workDir = await mkdtemp(path.join(os.tmpdir(), "ressoa-transcribe-"));
     try {
       const { ffmpeg, audioPath, fineLevels, silences } = await measureAudio(request.filepath, workDir, controller.signal, cancelled);
@@ -325,7 +353,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
       });
       return { language: transcript.language ?? null, words, speech, silences, edits };
     } finally {
-      active = null;
+      end();
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
   });
@@ -341,7 +369,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
     // Vídeo 4K/1440p de 2 h: o proxy do preview leva minutos — já começa enquanto transcreve.
     warmPreview?.(request.filepath);
     const controller = new AbortController();
-    active = controller;
+    begin("cortes", controller);
     const workDir = await mkdtemp(path.join(os.tmpdir(), "ressoa-cuts-"));
     try {
       // Uma leitura de 10 ms: pausas reais (bordas dos cortes) e, agrupada em 50 ms, fala × canto.
@@ -387,7 +415,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
       });
       return { language: transcript.language ?? null, words, cuts: publicCuts(cuts), speech, silences };
     } finally {
-      active = null;
+      end();
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
   });
@@ -435,7 +463,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
     const base = apiBaseUrl();
     if (!base) throw new Error("Esta versão do Ressoa está sem a configuração do servidor.");
     const controller = new AbortController();
-    active = controller;
+    begin("mais", controller);
     try {
       // Vídeo transcrito antes das pausas existirem: mede agora (uma vez) e guarda.
       let saved = loaded;
@@ -453,7 +481,7 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
       await saveVideo(addSuggested(saved, cuts));
       return { language: saved.language, words: saved.words, cuts: publicCuts(cuts), speech: saved.speech, silences: saved.pauses };
     } finally {
-      active = null;
+      end();
     }
   });
 
@@ -463,6 +491,8 @@ export function registerCutsIPC({ handle, getWindow, credentials, apiBaseUrl, is
     if (!isAllowedFile(r.filepath)) throw new Error("Vídeo não autorizado.");
     return grabFrames(await findMediaTool("ffmpeg"), r.filepath, parseFrameTimes(r.times), parseCrop(r.crop));
   });
+
+  handle("ressoa:cuts-status", (): CutsJobStatus | null => (active && job ? { ...job } : null));
 
   handle("ressoa:cuts-cancel", () => {
     active?.abort();

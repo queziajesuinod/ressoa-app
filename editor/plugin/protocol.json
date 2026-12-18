@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "reacut_open",
-      "description": "Open or reuse the local ReaCut editor in a supported desktop side panel. It shares its project with the MCP tools.",
+      "description": "Open or reuse the local RessoaApp editor in a supported desktop side panel. It shares its project with the MCP tools.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -30,7 +30,7 @@
     },
     {
       "name": "reacut_open_project",
-      "description": "Ask the user to choose an existing ReaCut project in the local file picker. Save any unsaved changes first and supply the current revision from reacut_state.",
+      "description": "Ask the user to choose an existing RessoaApp project in the local file picker. Save any unsaved changes first and supply the current revision from reacut_state.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -532,7 +532,7 @@
     },
     {
       "name": "reacut_screenshot",
-      "description": "Observe the current ReaCut editor image. Only captures this dedicated editor, never other apps.",
+      "description": "Observe the current RessoaApp editor image. Only captures this dedicated editor, never other apps.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -547,7 +547,7 @@
     },
     {
       "name": "reacut_panel_state",
-      "description": "App-only view state for the ReaCut editor.",
+      "description": "App-only view state for the RessoaApp editor.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -961,7 +961,7 @@
   "remoteTools": [
     {
       "name": "reacut_open_project",
-      "description": "Ask the user to choose an existing ReaCut project in the local file picker. Save any unsaved changes first and supply the current revision from reacut_state.",
+      "description": "Ask the user to choose an existing RessoaApp project in the local file picker. Save any unsaved changes first and supply the current revision from reacut_state.",
       "inputSchema": {
         "type": "object",
         "properties": {

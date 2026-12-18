@@ -36,7 +36,7 @@ export interface SuggestedCut {
 }
 
 /** Corte pronto para virar timeline: trechos do vídeo original, na ordem em que tocam. */
-interface PreparedCut {
+export interface PreparedCut {
   title: string;
   pieces: TimeRange[];
 }
@@ -142,7 +142,7 @@ function placeRanges(asset: MediaAsset, ranges: TimeRange[], tracks: { video: st
   return { videos, captions, duration: at };
 }
 
-function cutTimeline(asset: MediaAsset, cut: PreparedCut, index: number, words: Word[], style: CutStyle): ProjectTimeline {
+export function cutTimeline(asset: MediaAsset, cut: PreparedCut, index: number, words: Word[], style: CutStyle): ProjectTimeline {
   const { fps } = CUT_CANVAS;
   const textTrack: Track = createTrack("text", "Legenda");
   const videoTrack: Track = createTrack("video", "Vídeo");
@@ -338,6 +338,17 @@ export function appendCutsToProject(project: Project, { asset, cuts, words, spee
 }): { project: Project; added: number } {
   const valid = prepareCuts(asset, cuts, sortWords(words), speech, silences);
   if (!valid.length) return { project, added: 0 };
+  const { project: next, ids } = insertCuts(project, asset, valid, words);
+  return { project: next, added: ids.length };
+}
+
+/**
+ * Acrescenta cortes já preparados como timelines novos, antes do "Vídeo completo", continuando a
+ * numeração ("Corte N — título"), com a legenda bruta. O timeline aberto continua o mesmo.
+ * Usado pelo "Mais cortes" (IA) e pelo corte manual (Entrada/Saída no vídeo completo).
+ */
+export function insertCuts(project: Project, asset: MediaAsset, cuts: PreparedCut[], words: Word[]): { project: Project; ids: string[] } {
+  if (!cuts.length) return { project, ids: [] };
   const active = project.activeTimeline;
   const current: ProjectTimeline = {
     id: active?.id ?? id(), name: active?.name ?? "Timeline", index: active?.index ?? 0,
@@ -348,12 +359,12 @@ export function appendCutsToProject(project: Project, { asset, cuts, words, spee
   const full = all.filter((t) => t.name === FULL_VIDEO_TIMELINE_NAME);
   const rest = all.filter((t) => t.name !== FULL_VIDEO_TIMELINE_NAME);
   const style = RAW_CAPTION_STYLE;
-  const fresh = valid.map((cut, i) => cutTimeline(asset, cut, rest.length + i, words, style));
+  const fresh = cuts.map((cut, i) => cutTimeline(asset, cut, rest.length + i, words, style));
   const order = [...rest, ...fresh, ...full].map((t, index) => ({ ...t, index }));
   const activeNow = order.find((t) => t.id === current.id)!;
   const hasAsset = project.assets.some((a) => a.id === asset.id);
   return {
-    added: fresh.length,
+    ids: fresh.map((t) => t.id),
     project: {
       ...project,
       assets: hasAsset ? project.assets : [...project.assets, asset],

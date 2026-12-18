@@ -1,0 +1,6 @@
+{
+  "name": "ressoa-ai",
+  "private": true,
+  "description": "IA do Ressoa no próprio app (modo local): escolha de cortes, estudos, trechos de legenda e transcrição na nuvem. CommonJS, carregado pelo processo principal.",
+  "type": "commonjs"
+}

@@ -20,6 +20,8 @@ export interface TransitionOptions {
   onJoins?: boolean;
   /** Fase 7: overlays escolhidos da biblioteca (ids). Vazio = todos os de transição. */
   overlays?: string[];
+  /** Silhueta branca da pessoa na primeira troca de cada corte (das referências de culto). */
+  silhouette?: boolean;
 }
 
 /** Overlay já importado, com o segundo em que mais cobre a tela. */

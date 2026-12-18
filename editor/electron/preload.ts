@@ -147,6 +147,11 @@ const ressoaAPI: RessoaAPI = {
   loadTranscript: (videoPath) => ressoaInvoke("ressoa:transcript-load", videoPath),
   saveCaptionEdits: (request) => ressoaInvoke("ressoa:transcript-edits", request),
   faceFrames: (request) => ressoaInvoke("ressoa:face-frames", request),
+  matteStart: (request) => ressoaInvoke("ressoa:matte-start", request),
+  matteRead: (jobId, max) => ressoaInvoke("ressoa:matte-read", jobId, max),
+  matteWrite: (jobId, masks) => ressoaInvoke("ressoa:matte-write", jobId, masks),
+  matteFinish: (jobId) => ressoaInvoke("ressoa:matte-finish", jobId),
+  matteCancel: (jobId) => ressoaInvoke("ressoa:matte-cancel", jobId),
   transcribeVideo: (request) => ressoaInvoke("ressoa:transcribe", request),
   whisperStatus: () => ressoaInvoke("ressoa:whisper-status"),
   generateCuts: (request) => ressoaInvoke("ressoa:cuts-generate", request),
@@ -181,7 +186,12 @@ const ressoaAPI: RessoaAPI = {
   publishFolder: (names) => ressoaInvoke("ressoa:publish-folder", names),
   studyCaptions: (request) => ressoaInvoke("ressoa:captions-study", request),
   cancelStudy: () => ressoaInvoke("ressoa:captions-study-cancel"),
+  studyEdit: (request) => ressoaInvoke("ressoa:edit-study", request),
+  aiKeysGet: () => ressoaInvoke("ressoa:ai-keys-get"),
+  aiKeysSet: (keys) => ressoaInvoke("ressoa:ai-keys-set", keys),
+  captionMoments: (request) => ressoaInvoke("ressoa:caption-moments", request),
   cancelCuts: () => ressoaInvoke("ressoa:cuts-cancel"),
+  cutsStatus: () => ressoaInvoke("ressoa:cuts-status"),
   onCutsProgress: (callback) => {
     const listener = (_: unknown, event: CutsProgressEvent) => callback(event);
     ipcRenderer.on("ressoa:cuts-progress", listener);

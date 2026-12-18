@@ -7,10 +7,14 @@ import { registerCaptionStudyIPC } from "./ressoa/captions/study"; // RESSOA (Fa
 import { registerOverlayIPC } from "./ressoa/overlays"; // RESSOA (Fase 7)
 import { registerPiecesIPC } from "./ressoa/pieces"; // RESSOA (Fase 8)
 import { registerFontsIPC } from "./ressoa/fonts"; // RESSOA: fontes do computador
+import { registerMatteIPC } from "./ressoa/matte"; // RESSOA: recorte (pessoa saindo da caixa)
 import { execFile } from "node:child_process"; // RESSOA: confere o ffmpeg/ffprobe escolhido
 import { CAPTION_FONTS } from "../src/ressoa/captions/textFont"; // RESSOA
 import { toPortuguese } from "../src/i18n/uiTranslation"; // RESSOA: menu nativo em português
-import { apiBaseUrl as ressoaApiBaseUrl } from "./ressoa/config"; // RESSOA
+import { apiBaseUrl as serverApiBaseUrl, LOCAL_API_BASE, localMode } from "./ressoa/config"; // RESSOA
+import { registerAiKeysIPC } from "./ressoa/ai/keys"; // RESSOA: chaves de IA (modo local)
+/** RESSOA: no modo local não há servidor — o endereço é só um marcador (a IA roda dentro do app). */
+const ressoaApiBaseUrl = () => (localMode() ? LOCAL_API_BASE : serverApiBaseUrl());
 import { listTemplates, libraryTemplate, readTemplate, writeTemplate } from "./projectTemplates";
 import { validateTemplate } from "../src/core/projectTemplates";
 import { TEMPLATE_EXAMPLES, buildTemplateExample } from "../src/core/templateExamples";
@@ -27,6 +31,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  net,
   protocol,
   shell,
 } from "electron";
@@ -1462,6 +1467,8 @@ void app.whenReady().then(async () => {
     getWindow: () => window,
     credentials: () => ressoaLicense.credentials(),
     apiBaseUrl: ressoaApiBaseUrl,
+    // Rede do Electron: o fetch do Node desiste sozinho se a resposta não começa em 5 min (estudos longos).
+    fetchImpl: (input, init) => net.fetch(typeof input === "string" ? input : input.toString(), init),
     // Vídeo baixado pelo Ressoa OU já autorizado pelo editor (importado, aberto no projeto, escolhido no diálogo)
     transcriptsDir: () => path.join(app.getPath("userData"), "transcripts"),
     warmPreview: (file: string) => {
@@ -1473,6 +1480,7 @@ void app.whenReady().then(async () => {
   });
   // RESSOA (Fase 5c): referências de legenda estudadas pela IA (quadros tirados aqui, no computador).
   const cuts = ressoaCuts;
+  registerAiKeysIPC(handle); // RESSOA: chaves de IA da pessoa (modo local)
   registerCaptionStudyIPC({ handle, getWindow: () => window, postJson: (...args) => cuts.postJson(...args) });
   // RESSOA: fontes do computador + as que a pessoa adiciona (legenda, exportação e animações).
   const ressoaFonts = registerFontsIPC({ handle, getWindow: () => window, dir: () => userFile("ressoa-fontes") });
@@ -1492,6 +1500,20 @@ void app.whenReady().then(async () => {
       return asset;
     },
   });
+  // RESSOA: Recorte — vídeo só da pessoa (alfa) para ela sair por cima da caixa; a tela separa a pessoa, aqui grava.
+  const ressoaMatte = registerMatteIPC({
+    handle,
+    isAllowedFile: (file: unknown): file is string =>
+      typeof file === "string" && path.isAbsolute(file) && (allowedMedia.has(path.resolve(file)) || !!ressoaYoutube?.isDownloadedFile(file)),
+    root: () => userFile("ressoa-recortes"),
+    importAsset: async (file) => {
+      const [asset] = await importAssets([file], cacheDir());
+      if (!asset || asset.kind !== "video") throw new Error("Não deu para preparar o vídeo da pessoa.");
+      authorizeAsset(asset);
+      return asset;
+    },
+  });
+  app.on("will-quit", () => ressoaMatte.cancelAll());
   // RESSOA (Fase 7): biblioteca de overlays de transição da pessoa (convertidos com alfa, ficam no computador).
   registerOverlayIPC({
     handle,

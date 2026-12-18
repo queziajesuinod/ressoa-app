@@ -27,6 +27,7 @@ import {
   clearPreviewLayers,
 } from "../editor/previewLayers";
 import { useEditorStore, type AgentEditPlan } from "../editor/store";
+import { drawFrameShadow, framePixels } from "../core/visual"; // RESSOA: recorte
 interface PlayerProps {
   project: Project;
   proxies?: ReturnType<typeof usePreviewProxies>;
@@ -329,6 +330,15 @@ export default function Player({
             }
           : evaluated.transform;
         ctx.save();
+        // RESSOA: recorte — janela fixa na tela (cantos arredondados + sombra); o vídeo anda por trás dela.
+        if (clip.frame && !clip.text) {
+          const fp = framePixels(clip.frame, p.width, p.height);
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          drawFrameShadow(ctx, fp, clip.frame.shadow, p.width, factor);
+          ctx.beginPath();
+          ctx.roundRect(fp.x, fp.y, fp.w, fp.h, fp.r);
+          ctx.clip();
+        }
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
         ctx.translate(p.width / 2 + tr.x, p.height / 2 + tr.y);
         ctx.rotate((tr.rotation * Math.PI) / 180);

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { RessoaSurface } from "./workspace/RessoaSurface";
 import { X } from "lucide-react";
 import { VIDEO_TYPES, VIDEO_TYPE_LABELS, type VideoType } from "./cuts/cutStyles";
 import type { MediaAsset } from "../core/types";
-import type { CutsProgressEvent, CutsResult, YoutubeBrowser, YoutubeDownloadRequest, YoutubeDownloadResult, YoutubeProgressEvent, CutsTranscription, WhisperStatus } from "./types";
+import type { CutsJobStatus, CutsProgressEvent, CutsResult, YoutubeBrowser, YoutubeDownloadRequest, YoutubeDownloadResult, YoutubeProgressEvent, CutsTranscription, WhisperStatus } from "./types";
+import { cutsJob, jobFinished, jobPercent, jobPhase, jobStarted, useCutsJob } from "./cutsJob";
 
 // RESSOA: baixar vídeo do YouTube no computador (IP de casa) e, se pedido, gerar os cortes
 // automáticos (Fase 2b): tipo do vídeo + quantidade -> 1 timeline por corte.
@@ -45,9 +46,9 @@ function cutStageText(ev: CutsProgressEvent | null, goal: Goal = "cortes"): stri
 
 function transcriptionHint(mode: CutsTranscription, status: WhisperStatus | null): string {
   if (status && !status.supported) return "A transcrição no computador ainda não está disponível neste sistema: será feita na nuvem.";
-  if (mode === "cloud") return "O áudio da fala é enviado ao servidor do Ressoa para transcrever (usa créditos de IA).";
-  if (status && !status.installed) return `Na primeira vez o Ressoa baixa o transcritor (cerca de ${status.downloadMB} MB). Depois funciona sem enviar o áudio e sem gastar créditos — pode levar mais tempo que a nuvem.`;
-  return "Transcreve no seu computador, sem enviar o áudio e sem gastar créditos — pode levar mais tempo que a nuvem.";
+  if (mode === "cloud") return "O áudio da fala vai para o Groq com a sua chave (Configurações › Chaves de IA) — rápido, usa a cota da sua conta.";
+  if (status && !status.installed) return `Na primeira vez o Ressoa baixa o transcritor (cerca de ${status.downloadMB} MB). Depois funciona sem enviar o áudio e sem gastar cota de IA — pode levar mais tempo que a nuvem.`;
+  return "Transcreve no seu computador, sem enviar o áudio e sem gastar cota de IA — pode levar mais tempo que a nuvem.";
 }
 
 const MIN_CUTS = 1;
@@ -111,7 +112,14 @@ function downloadText(ev: YoutubeProgressEvent | null): string {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-type Phase = "idle" | "opening" | "download" | "cuts";
+/** Sem nenhum sinal de vida por mais que isto, a tela avisa (e lembra que dá para cancelar). */
+const QUIET_MS = 45_000;
+/** Trabalho que começou antes (outra tela ou antes de recarregar) e ainda roda no processo principal. */
+const ORPHAN_KIND: Record<CutsJobStatus["kind"], string> = {
+  cortes: "Uma geração de cortes começou antes e ainda está rodando",
+  transcricao: "Uma transcrição começou antes e ainda está rodando",
+  mais: "Uma busca por mais cortes começou antes e ainda está rodando",
+};
 
 function fmtElapsed(ms: number) {
   const s = Math.floor(ms / 1000);
@@ -159,25 +167,34 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTr
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [source, setSource] = useState<VideoSource>("youtube");
   const [projectAssetId, setProjectAssetId] = useState(projectVideos[0]?.id ?? "");
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [download, setDownload] = useState<YoutubeProgressEvent | null>(null);
-  const [cutStage, setCutStage] = useState<CutsProgressEvent | null>(null);
+  // O trabalho vive fora da tela: fechar ou trocar de etapa não some com ele (ao voltar, mostra onde está).
+  const job = useCutsJob();
+  const busy = job.phase !== "idle";
+  const [orphan, setOrphan] = useState<CutsJobStatus | null>(null);
+  const [orphanCancelling, setOrphanCancelling] = useState(false);
   const [whisper, setWhisper] = useState<WhisperStatus | null>(null);
-  const [error, setError] = useState("");
-  const busy = phase !== "idle";
-  // Trava síncrona: um 2º clique antes da tela atualizar não começa outro processo (evita cortes duplicados).
-  const running = useRef(false);
-  const [startedAt, setStartedAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!busy) return undefined;
+    if (!busy && !orphan) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [busy]);
+  }, [busy, orphan]);
 
-  useEffect(() => api?.onYoutubeProgress(setDownload), [api]);
-  useEffect(() => api?.onCutsProgress(setCutStage), [api]);
+  // Nada rodando por esta tela: confere se o processo principal ainda trabalha em algo (ex.: Retranscrever).
+  useEffect(() => {
+    if (busy || !api) { setOrphan(null); return undefined; }
+    let alive = true;
+    const check = () => api.cutsStatus().then((status) => {
+      if (!alive) return;
+      setOrphan(status);
+      if (!status) setOrphanCancelling(false);
+    }).catch(() => {});
+    check();
+    const timer = setInterval(check, 2000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [api, busy]);
+
   useEffect(() => {
     let alive = true;
     api?.whisperStatus().then((s) => { if (alive) setWhisper(s); }).catch(() => {});
@@ -206,12 +223,12 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTr
       return { filepath: asset.path, title: asset.name, duration: asset.duration, asset };
     }
     if (source === "file") {
-      setPhase("opening"); // vídeos longos: o editor lê o arquivo e gera miniatura/forma de onda (pode levar minutos)
+      // Etapa "opening": vídeos longos — o editor lê o arquivo e gera miniatura/forma de onda (pode levar minutos).
       const asset = await importVideo();
       if (!asset) return null; // diálogo cancelado
       return { filepath: asset.path, title: asset.name.replace(/\.[^.]+$/, ""), duration: asset.duration, asset };
     }
-    setPhase("download");
+    cutsJob.update((j) => jobPhase(j, "download", Date.now()));
     const result = await api!.downloadYoutube({
       url: url.trim(),
       maxHeight: prefs.maxHeight,
@@ -227,21 +244,21 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTr
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!api || !canSubmit || busy || running.current) return;
+    // O estado do trabalho é síncrono: um 2º clique antes da tela atualizar não começa outro (evita cortes duplicados).
+    if (!api || !canSubmit || cutsJob.get().phase !== "idle" || orphan) return;
     if (wantsWork && !confirmNewProject()) return;
-    running.current = true;
-    setError("");
-    setDownload(null);
-    setCutStage(null);
-    setStartedAt(Date.now());
+    cutsJob.update(() => jobStarted(goal, Date.now()));
     setNow(Date.now());
+    let failure = "";
     try {
       const picked = await resolveSource();
       if (!picked) {
         if (source === "youtube") onClose(); // só baixar: já importou
         return;
       }
-      setPhase("cuts");
+      // Cancelou enquanto o vídeo abria: não começa a transcrever nem a gerar.
+      if (cutsJob.get().cancelRequested) throw new Error(goal === "legendar" ? "Transcrição cancelada." : "Geração de cortes cancelada.");
+      cutsJob.update((j) => jobPhase(j, "cuts", Date.now()));
       if (goal === "legendar") {
         const transcript = await api.transcribeVideo({
           filepath: picked.filepath, title: picked.title, duration: picked.duration, videoType: prefs.videoType, transcription,
@@ -261,33 +278,48 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTr
       await onCutsReady({ source: picked, cuts, videoType: prefs.videoType, requested: count });
       onClose();
     } catch (err) {
-      setError(errorText(err));
+      failure = errorText(err);
     } finally {
-      running.current = false;
-      setPhase("idle");
+      cutsJob.update(() => jobFinished(failure));
     }
   }
 
-  const close = () => {
+  /** Para a etapa atual (o trabalho só termina quando ela de fato parar). Fechar a tela NÃO cancela. */
+  const cancel = () => {
+    if (orphan && !busy) {
+      setOrphanCancelling(true);
+      void api?.cancelCuts();
+      return;
+    }
+    const { phase } = cutsJob.get();
+    cutsJob.update((j) => (j.phase === "idle" ? j : { ...j, cancelRequested: true }));
     if (phase === "download") void api?.cancelYoutube();
     if (phase === "cuts") void api?.cancelCuts();
-    onClose();
   };
 
-  const percent = phase === "download" && download?.type === "progress" ? download.percent ?? 0 : null;
-  const indeterminate = phase !== "download" || percent === null || download?.type === "stage";
-  const stageText = phase === "opening"
-    ? "Abrindo o vídeo… (vídeos longos levam alguns minutos para preparar)"
-    : phase === "cuts" ? cutStageText(cutStage, goal) : downloadText(download);
-  const statusText = startedAt ? `${stageText} · ${fmtElapsed(now - startedAt)}` : stageText;
+  const percent = busy ? jobPercent(job) : orphan?.percent ?? null;
+  const indeterminate = percent === null || (job.phase === "download" && job.download?.type === "stage");
+  const stageText = job.cancelRequested || orphanCancelling
+    ? "Cancelando… (termina o passo atual e para)"
+    : !busy && orphan
+      ? `${ORPHAN_KIND[orphan.kind]} · ${orphan.stage ? cutStageText({ stage: orphan.stage, percent: orphan.percent ?? undefined }) : "preparando…"}`
+      : job.phase === "opening"
+        ? "Abrindo o vídeo… (vídeos longos levam alguns minutos para preparar)"
+        : job.phase === "cuts" ? cutStageText(job.cutStage, job.goal) : downloadText(job.download);
+  const startedAt = busy ? job.startedAt : orphan?.startedAt ?? 0;
+  const statusText = startedAt ? `${stageText} · ${fmtElapsed(Math.max(0, now - startedAt))} no total` : stageText;
+  const quietFor = busy ? now - job.lastEventAt : 0;
+  const quietText = quietFor > QUIET_MS && !job.cancelRequested
+    ? `Sem novidade há ${fmtElapsed(quietFor)}. Ler um vídeo longo e a IA escolher os trechos não mostram porcentagem e podem levar alguns minutos; se passar muito disso, cancele e tente de novo.`
+    : "";
   const browserOptions = BROWSERS.filter((b) => b.platforms.includes(platform));
   const blockedCookies = platform === "win" && prefs.cookiesMode === "browser" && ["chrome", "edge", "brave"].includes(prefs.browser);
 
   return (
-    <RessoaSurface embedded={embedded} label="Vídeo e cortes" className="ressoa-yt" busy={busy} onClose={close}>
+    <RessoaSurface embedded={embedded} label="Vídeo e cortes" className="ressoa-yt" busy={busy} onClose={onClose}>
         <header>
           <h2>Vídeo: cortes automáticos ou só legenda</h2>
-          <button aria-label="Fechar" onClick={close}><X size={18} /></button>
+          <button aria-label="Fechar (o trabalho continua)" onClick={onClose}><X size={18} /></button>
         </header>
         <form className="modal-body ressoa-yt__body" onSubmit={handleSubmit}>
           <div className="ressoa-yt__types ressoa-yt__sources" role="radiogroup" aria-label="Origem do vídeo">
@@ -395,7 +427,7 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTr
                   </div>
                 </div>
                 <p className="ressoa-yt__hint">{transcriptionHint(transcription, whisper)}</p>
-                <p className="ressoa-yt__hint">Cria um projeto novo com um timeline por corte (35 s a 1 min, sem trechos de música) e mais um timeline com o vídeo completo já legendado, para cortes manuais. A escolha dos trechos usa a IA do Ressoa (precisa de internet).</p>
+                <p className="ressoa-yt__hint">Cria um projeto novo com um timeline por corte (35 s a 1 min, sem trechos de música) e mais um timeline com o vídeo completo já legendado, para cortes manuais. A escolha dos trechos usa a IA com as suas chaves (precisa de internet).</p>
               </>
             )}
             {wantsWork && goal === "legendar" && (
@@ -444,29 +476,39 @@ export default function YoutubeDialog({ onClose, onDownloaded, onCutsReady, onTr
             <p className="ressoa-yt__hint">No Windows, o Chrome, o Edge e o Brave não deixam outros programas lerem os cookies. Use o Firefox logado no YouTube.</p>
           )}
 
-          {busy && (
+          {(busy || orphan) && (
             <div className="ressoa-yt__progress" aria-live="polite">
-              <div className="ressoa-yt__bar">
+              <div className="ressoa-yt__bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={indeterminate ? undefined : percent ?? undefined}>
                 <div
                   className={`ressoa-yt__fill${indeterminate ? " ressoa-yt__fill--indeterminate" : ""}`}
                   style={!indeterminate && percent !== null ? { transform: `scaleX(${percent / 100})` } : undefined}
                 />
               </div>
               <p>{statusText}</p>
+              {quietText && <p className="ressoa-yt__quiet">{quietText}</p>}
+              {busy && !job.cancelRequested && <p className="ressoa-yt__hint">Pode fechar esta tela ou ir para outra etapa: o trabalho continua e aparece aqui quando você voltar.</p>}
             </div>
           )}
-          {error && <p className="ressoa-yt__error" role="alert">{error}</p>}
+          {!busy && !orphan && job.error && <p className="ressoa-yt__error" role="alert">{job.error}</p>}
 
           <footer className="ressoa-yt__footer">
-            <button type="button" onClick={close}>{busy ? "Cancelar" : "Fechar"}</button>
-            <button type="submit" className="primary" disabled={busy || !canSubmit}>
-              {busy ? "Trabalhando…"
-                : goal === "legendar" && wantsWork
-                  ? source === "file" ? "Escolher vídeo e transcrever" : source === "project" ? "Transcrever" : "Baixar e transcrever"
-                  : source === "file" ? "Escolher vídeo e gerar cortes"
-                    : source === "project" ? "Gerar cortes"
-                      : prefs.cutsEnabled ? "Baixar e gerar cortes" : "Baixar e importar"}
-            </button>
+            {busy || orphan ? (
+              <>
+                <button type="button" onClick={cancel} disabled={job.cancelRequested || orphanCancelling}>Cancelar</button>
+                <button type="button" className="primary" onClick={onClose}>Continuar em segundo plano</button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={onClose}>Fechar</button>
+                <button type="submit" className="primary" disabled={!canSubmit}>
+                  {goal === "legendar" && wantsWork
+                    ? source === "file" ? "Escolher vídeo e transcrever" : source === "project" ? "Transcrever" : "Baixar e transcrever"
+                    : source === "file" ? "Escolher vídeo e gerar cortes"
+                      : source === "project" ? "Gerar cortes"
+                        : prefs.cutsEnabled ? "Baixar e gerar cortes" : "Baixar e importar"}
+                </button>
+              </>
+            )}
           </footer>
         </form>
     </RessoaSurface>

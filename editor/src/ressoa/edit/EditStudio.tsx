@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RessoaSurface } from "../workspace/RessoaSurface";
 import { Play, Square, X } from "lucide-react";
-import { BUILT_IN_EDITS, normalizeEdit, type EditScope, type EditTemplate } from "./applyEdit";
+import { BUILT_IN_EDITS, deleteCustomEdit, loadSavedEdits, normalizeEdit, type EditScope, type EditTemplate } from "./applyEdit";
 import { LOOKS, type Density, type LookId, type ZoomStrength } from "./videoEffects";
 import { MAX_CINEMA, SOUND_BANK, type SoundId, type SoundOptions, type SoundSlot } from "./sounds";
 import { isSynthSound, synthesizeWav } from "./soundSynth";
@@ -9,6 +9,12 @@ import { MusicTab } from "./MusicTab";
 import { OverlayLibrary } from "./OverlayLibrary";
 import { CleanTab, type CleanAnalysis } from "./CleanTab";
 import { PiecesTab, type PiecesSettings } from "./PiecesTab";
+import { RecorteTab } from "./RecorteTab"; // RESSOA: vídeo numa caixa sobre fundo de cor/imagem
+import { StudyEditTab } from "./StudyEditTab"; // RESSOA: modelo de edição a partir de vídeos de referência
+import { StylesTab, type StyleScope } from "./StylesTab"; // RESSOA: estilo em um clique
+import type { EditModel } from "./editModels";
+import type { RecorteSettings } from "./recorte";
+import type { CaptionTemplate } from "../captions/templates";
 import type { CleanOptions } from "../cuts/cleanSpeech";
 import type { AccentStyle } from "./transitions";
 
@@ -25,7 +31,7 @@ import type { MusicPick } from "./musicPick";
 // RESSOA (Fase 6): tela "Edição" — o que vai além da legenda, aplicado em todos os cortes de uma vez.
 // Abas: Vídeo (cor, zoom, momento P&B), Transições (painel/flash de cor), Sons (efeitos), Trilha (música de fundo).
 
-type Tab = "limpeza" | "animacoes" | "video" | "transicoes" | "sons" | "trilha";
+type Tab = "estilos" | "limpeza" | "estudar" | "recorte" | "animacoes" | "video" | "transicoes" | "sons" | "trilha";
 
 type Props = {
   videoName: string;
@@ -42,6 +48,14 @@ type Props = {
   onClean?: (options: CleanOptions, excluded: string[], scope: "atual" | "cortes") => Promise<string>;
   /** Fase 8: animações da biblioteca da pessoa (aba Animações). Sem isso, a aba não aparece. */
   pieces?: { storageKey: string; onGenerate: (settings: PiecesSettings, ids: string[]) => Promise<string>; onClear: () => string };
+  /** Recorte: vídeo numa caixa arredondada sobre fundo de cor/imagem (aba Recorte). Sem isso, a aba não aparece. */
+  recorte?: Parameters<typeof RecorteTab>[0];
+  /** Estudar edição: aplica a legenda de um modelo (o recorte vai para a aba Recorte). */
+  study?: { onApplyCaption: (template: CaptionTemplate) => Promise<string> };
+  /** Estilo em um clique (legenda + recorte + edição). Sem isso, a aba Estilos não aparece. */
+  /** Aba que abre primeiro (atalhos das Ferramentas). */
+  initialTab?: "limpeza" | "trilha" | "sons";
+  styles?: { onApply: (style: EditModel, scope: StyleScope, onProgress: (text: string) => void) => Promise<string>; snapshot: (name: string) => EditModel };
 };
 
 const DENSITIES: [Density, string, string][] = [
@@ -74,9 +88,23 @@ function soundPreviewUrl(id: SoundId): { url: string; temporary: boolean } {
   return { url: `${import.meta.env.BASE_URL}builtin-assets/${id}.wav`, temporary: false };
 }
 
-export function EditStudio({ videoName, initialEdit, initialMusicPick, onMusicPick, onClose, onApply, embedded, analyzeClean, onClean, pieces }: Props) {
-  const [tab, setTab] = useState<Tab>("video");
+export function EditStudio({ videoName, initialEdit, initialMusicPick, onMusicPick, onClose, onApply, embedded, analyzeClean, onClean, pieces, recorte, study, styles, initialTab }: Props) {
+  const [tab, setTab] = useState<Tab>(initialTab ?? "video");
+  const [styleFocus, setStyleFocus] = useState<{ id: string; nonce: number } | null>(null);
+  const [recorteLoad, setRecorteLoad] = useState<{ settings: RecorteSettings; message: string; nonce: number } | null>(null);
+
+  // Usar um modelo do Estudar edição: aplica a legenda e leva o recorte para a aba Recorte (para conferir e aplicar).
+  async function useModel(model: EditModel): Promise<string> {
+    const caption = model.legenda && study ? await study.onApplyCaption(model.legenda) : "";
+    if (!model.recorte) return `${caption} O modelo "${model.name}" é em tela cheia (sem caixa).`.trim();
+    setRecorteLoad({ settings: model.recorte, message: `Modelo "${model.name}" carregado. ${caption} Confira a prévia e clique em Aplicar recorte.`.replace(/\s+/g, " "), nonce: Date.now() });
+    setTab("recorte");
+    return "";
+  }
   const [edit, setEdit] = useState<EditTemplate>(initialEdit);
+  // Módulos de edição gravados (ex.: do Estudar edição); relidos ao voltar para as abas da edição.
+  const [savedEdits, setSavedEdits] = useState<EditTemplate[]>(() => loadSavedEdits());
+  useEffect(() => { if (tab !== "estudar") setSavedEdits(loadSavedEdits()); }, [tab]);
   const [scope, setScope] = useState<EditScope>("cortes");
   const [musicPick, setMusicPick] = useState<MusicPick | null>(initialMusicPick);
   const [busy, setBusy] = useState(false);
@@ -148,7 +176,7 @@ export function EditStudio({ videoName, initialEdit, initialMusicPick, onMusicPi
           <button aria-label="Fechar" onClick={onClose}><X size={18} /></button>
         </header>
         <nav className="ressoa-cap__tabs" role="tablist">
-          {([...(analyzeClean && onClean ? [["limpeza", "Limpeza"]] as const : []), ...(pieces ? [["animacoes", "Animações"]] as const : []), ["video", "Vídeo"], ["transicoes", "Transições"], ["sons", "Sons"], ["trilha", "Trilha"]] as const).map(([id, label]) => (
+          {([...(analyzeClean && onClean ? [["limpeza", "Limpeza"]] as const : []), ...(recorte && study ? [["estudar", "Estudar edição"]] as const : []), ...(recorte ? [["recorte", "Recorte"]] as const : []), ...(pieces ? [["animacoes", "Animações"]] as const : []), ["video", "Vídeo"], ["transicoes", "Transições"], ["sons", "Sons"], ["trilha", "Trilha"], ...(styles && recorte ? [["estilos", "Tudo de uma vez"]] as const : [])] as const).map(([id, label]) => (
             <button
               key={id}
               role="tab"
@@ -161,19 +189,32 @@ export function EditStudio({ videoName, initialEdit, initialMusicPick, onMusicPi
 
         <div className="modal-body ressoa-yt__body ressoa-cap__body">
           {tab === "limpeza" && analyzeClean && onClean && <CleanTab analyze={analyzeClean} onClean={onClean} />}
+          {tab === "estilos" && styles && recorte && <StylesTab onApply={styles.onApply} snapshot={styles.snapshot} sampleFrame={recorte.sampleFrame} onStudy={() => setTab("estudar")} focus={styleFocus} />}
+          {tab === "estudar" && recorte && study && <StudyEditTab onUse={useModel} sampleFrame={recorte.sampleFrame} onUseAll={styles ? (model) => { setStyleFocus({ id: model.id, nonce: Date.now() }); setTab("estilos"); } : undefined} />}
+          {tab === "recorte" && recorte && <RecorteTab {...recorte} load={recorteLoad} />}
           {tab === "animacoes" && pieces && <PiecesTab storageKey={pieces.storageKey} onGenerate={pieces.onGenerate} onClear={pieces.onClear} />}
-          {tab !== "limpeza" && tab !== "animacoes" && <>
+          {tab !== "estilos" && tab !== "limpeza" && tab !== "estudar" && tab !== "recorte" && tab !== "animacoes" && <>
           <label className="ressoa-yt__field">
             <span>Modelo de edição</span>
             <select value={edit.id} disabled={busy} onChange={(e) => {
-              const next = BUILT_IN_EDITS.find((t) => t.id === e.target.value);
+              const next = [...BUILT_IN_EDITS, ...savedEdits].find((t) => t.id === e.target.value);
               if (next) setEdit(next);
             }}>
-              {!BUILT_IN_EDITS.some((t) => t.id === edit.id) && <option value={edit.id}>{edit.name} (em uso)</option>}
-              {BUILT_IN_EDITS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              {![...BUILT_IN_EDITS, ...savedEdits].some((t) => t.id === edit.id) && <option value={edit.id}>{edit.name} (em uso)</option>}
+              <optgroup label="Prontos">
+                {BUILT_IN_EDITS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </optgroup>
+              {savedEdits.length > 0 && (
+                <optgroup label="Minhas edições">
+                  {savedEdits.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </optgroup>
+              )}
             </select>
           </label>
           <p className="ressoa-yt__hint">{edit.description}</p>
+          {savedEdits.some((t) => t.id === edit.id) && (
+            <button type="button" className="ressoa-edit__forget" disabled={busy} onClick={() => setSavedEdits(deleteCustomEdit(edit.id))}>Apagar de Minhas edições</button>
+          )}
 
           {tab === "video" && (
             <div className="ressoa-cap__grid">
@@ -201,6 +242,10 @@ export function EditStudio({ videoName, initialEdit, initialMusicPick, onMusicPi
                 <label>
                   <input type="checkbox" checked={edit.video.hideJoins !== false} onChange={(e) => setVideo({ hideJoins: e.target.checked })} />
                   Esconder as emendas: na troca de trecho, o enquadramento muda e assenta devagar (e o som não estala)
+                </label>
+                <label>
+                  <input type="checkbox" checked={edit.video.follow !== false} onChange={(e) => setVideo({ follow: e.target.checked })} />
+                  Sempre enquadrar quem fala: o quadro acompanha a pessoa principal quando ela anda (nunca sai da tela)
                 </label>
               </fieldset>
 
@@ -255,6 +300,11 @@ export function EditStudio({ videoName, initialEdit, initialMusicPick, onMusicPi
                   <input type="checkbox" checked={!!edit.transitions.onJoins} disabled={!edit.transitions.enabled}
                     onChange={(e) => setTransitions({ onJoins: e.target.checked })} />
                   Cobrir primeiro as emendas do corte montado (onde um trecho encosta no outro)
+                </label>
+                <label>
+                  <input type="checkbox" checked={!!edit.transitions.silhouette} disabled={!edit.transitions.enabled}
+                    onChange={(e) => setTransitions({ silhouette: e.target.checked })} />
+                  Silhueta branca da pessoa na primeira troca de cada corte (a pessoa é recortada no computador)
                 </label>
                 {edit.transitions.style !== "overlay" && (
                   <label>Cor do painel/flash
